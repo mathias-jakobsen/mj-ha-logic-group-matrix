@@ -1,0 +1,15 @@
+{
+  "domain": "logic_group_matrix",
+  "name": "Logic Group Matrix",
+  "codeowners": ["@mathias-jakobsen"],
+  "config_flow": true,
+  "dependencies": ["zwave_js"],
+  "documentation": "https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/issues",
+  "quality_scale": "platinum",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

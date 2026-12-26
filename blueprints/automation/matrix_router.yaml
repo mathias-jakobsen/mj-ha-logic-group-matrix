@@ -1,0 +1,912 @@
+#-----------------------------------------------------------#
+#      Blueprint - Logic Group Matrix - Wall controller router
+#      Author: matjak
+#-----------------------------------------------------------#
+
+blueprint:
+  name: "Logic Group Matrix - Wall controller router"
+  author: matjak
+  source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_router.yaml
+  description: |
+    ## Summary
+    Manages button actions and press events for a single Logic Group Matrix ZRB5120 or ZDB5100 wall controller with native device-level event filtering, dynamic area context, and automatic transient overlay suppression via the Logic Group Matrix integration.
+
+    ## Key features
+    - Supports both Logic Group Matrix ZRB5120 (dual relay) and ZDB5100 (dimmer) wall controllers.
+    - Native device-level event filtering (`device_id` and `command_class: 91`) so unrelated wall controllers never wake this automation or clutter its traces.
+    - Dynamically exports variables `trigger_device_id`, `trigger_area_id`, and `trigger_area_name` for use in button actions.
+    - Controls top left, top right, bottom left, and bottom right buttons independently with single press, double press, hold, hold-repeat loop, and release actions.
+    - Zero-config overlay gatekeeping: Automatically suppresses button actions when the device or specific button is locked in `sensor.logic_group_matrix_active_overlays`.
+
+    ## Requirements
+    - Home Assistant 2026.3.0 or newer.
+    - Logic Group Matrix custom integration (`logic_group_matrix`).
+    - Z-Wave JS integration with a paired Logic Group Matrix ZRB5120 or ZDB5100 wall controller.
+
+    ## Usage notes
+    - Select the target Logic Group Matrix wall controller for this room automation.
+    - Configure target actions for button events (single press, double press, hold, release).
+    - Use `{{ trigger_area_id }}` in actions (for example `light.toggle` with target `area_id: "{{ trigger_area_id }}"`) to target the device's room automatically.
+    - Run `logic_group_matrix.configure_device` once on each controller to decouple local outputs and enable Central Scene (Parameter 7 = 1).
+    <details>
+    <summary>Event specification: Activating overlays from button actions (logic_group_matrix_overlay)</summary>
+
+    ### Overlay activation event structure
+    - `event`: `logic_group_matrix_overlay`
+    - `action`: `activate`
+    - `overlay_type`: Type of overlay to activate (for example `playlist_picker`, `energy_prices`, `speaker_group`, or `generic`).
+    - `device_id`: Device ID of the calling wall controller (use `{{ trigger_device_id }}`).
+
+    ### Example: Button action firing overlay activation
+    ```yaml
+    - alias: "Overlay: Activate playlist picker"
+      event: logic_group_matrix_overlay
+      event_data:
+        action: activate
+        overlay_type: playlist_picker
+        device_id: "{{ trigger_device_id }}"
+    ```
+    </details>
+  domain: automation
+  homeassistant:
+    min_version: "2026.3.0"
+
+  #-----------------------------------------------------------#
+  #      Inputs
+  #-----------------------------------------------------------#
+  input:
+    #--- Section: Device --------------#
+    section_device:
+      name: Device
+      icon: mdi:remote
+      description: Select the Logic Group Logic Group Matrix wall controller to control in this automation.
+      collapsed: false
+      input:
+        input_zwave_device:
+          name: Logic Group Matrix device
+          description: Select the Logic Group Matrix wall controller to control.
+          selector:
+            device:
+              integration: zwave_js
+              manufacturer: Logic Group
+
+    #--- Section: Conditions --------------#
+    section_conditions:
+      name: Conditions
+      icon: mdi:filter-cog
+      description: Conditions that must be met before executing button actions.
+      collapsed: true
+      input:
+        input_custom_conditions_enable:
+          name: Enable custom conditions
+          description: Enable or disable checking custom conditions before executing button actions.
+          default: false
+          selector:
+            boolean: {}
+        input_custom_conditions_conditions:
+          name: Custom conditions
+          description: Conditions that must all be satisfied for button actions to execute.
+          default: []
+          selector:
+            condition: {}
+
+    #--- Section: Button 1 (top left) --------------#
+    section_button_1:
+      name: Button 1 (top left)
+      icon: mdi:numeric-1-box-outline
+      description: Action configuration for button 1 (top left).
+      collapsed: true
+      input:
+        input_button_1_single:
+          name: Single press action
+          description: Actions to execute on a single press of button 1.
+          default: []
+          selector:
+            action: {}
+        input_button_1_double:
+          name: Double press action
+          description: Actions to execute on a double press of button 1.
+          default: []
+          selector:
+            action: {}
+        input_button_1_hold:
+          name: Hold action
+          description: Actions to execute when button 1 is held.
+          default: []
+          selector:
+            action: {}
+        input_button_1_hold_loop:
+          name: Repeat hold action (loop)
+          description: Continuously repeat the hold action while button 1 is held until released.
+          default: false
+          selector:
+            boolean: {}
+        input_button_1_hold_loop_delay:
+          name: Repeat interval
+          description: Time interval in seconds between each repeat while holding.
+          default: 1.0
+          selector:
+            number:
+              min: 0.1
+              max: 10.0
+              step: 0.1
+              unit_of_measurement: s
+              mode: slider
+        input_button_1_release:
+          name: Release action
+          description: Actions to execute when button 1 is released after holding.
+          default: []
+          selector:
+            action: {}
+
+    #--- Section: Button 2 (top right) --------------#
+    section_button_2:
+      name: Button 2 (top right)
+      icon: mdi:numeric-2-box-outline
+      description: Action configuration for button 2 (top right).
+      collapsed: true
+      input:
+        input_button_2_single:
+          name: Single press action
+          description: Actions to execute on a single press of button 2.
+          default: []
+          selector:
+            action: {}
+        input_button_2_double:
+          name: Double press action
+          description: Actions to execute on a double press of button 2.
+          default: []
+          selector:
+            action: {}
+        input_button_2_hold:
+          name: Hold action
+          description: Actions to execute when button 2 is held.
+          default: []
+          selector:
+            action: {}
+        input_button_2_hold_loop:
+          name: Repeat hold action (loop)
+          description: Continuously repeat the hold action while button 2 is held until released.
+          default: false
+          selector:
+            boolean: {}
+        input_button_2_hold_loop_delay:
+          name: Repeat interval
+          description: Time interval in seconds between each repeat while holding.
+          default: 1.0
+          selector:
+            number:
+              min: 0.1
+              max: 10.0
+              step: 0.1
+              unit_of_measurement: s
+              mode: slider
+        input_button_2_release:
+          name: Release action
+          description: Actions to execute when button 2 is released after holding.
+          default: []
+          selector:
+            action: {}
+
+    #--- Section: Button 3 (bottom left) --------------#
+    section_button_3:
+      name: Button 3 (bottom left)
+      icon: mdi:numeric-3-box-outline
+      description: Action configuration for button 3 (bottom left).
+      collapsed: true
+      input:
+        input_button_3_single:
+          name: Single press action
+          description: Actions to execute on a single press of button 3.
+          default: []
+          selector:
+            action: {}
+        input_button_3_double:
+          name: Double press action
+          description: Actions to execute on a double press of button 3.
+          default: []
+          selector:
+            action: {}
+        input_button_3_hold:
+          name: Hold action
+          description: Actions to execute when button 3 is held.
+          default: []
+          selector:
+            action: {}
+        input_button_3_hold_loop:
+          name: Repeat hold action (loop)
+          description: Continuously repeat the hold action while button 3 is held until released.
+          default: false
+          selector:
+            boolean: {}
+        input_button_3_hold_loop_delay:
+          name: Repeat interval
+          description: Time interval in seconds between each repeat while holding.
+          default: 1.0
+          selector:
+            number:
+              min: 0.1
+              max: 10.0
+              step: 0.1
+              unit_of_measurement: s
+              mode: slider
+        input_button_3_release:
+          name: Release action
+          description: Actions to execute when button 3 is released after holding.
+          default: []
+          selector:
+            action: {}
+
+    #--- Section: Button 4 (bottom right) --------------#
+    section_button_4:
+      name: Button 4 (bottom right)
+      icon: mdi:numeric-4-box-outline
+      description: Action configuration for button 4 (bottom right).
+      collapsed: true
+      input:
+        input_button_4_single:
+          name: Single press action
+          description: Actions to execute on a single press of button 4.
+          default: []
+          selector:
+            action: {}
+        input_button_4_double:
+          name: Double press action
+          description: Actions to execute on a double press of button 4.
+          default: []
+          selector:
+            action: {}
+        input_button_4_hold:
+          name: Hold action
+          description: Actions to execute when button 4 is held.
+          default: []
+          selector:
+            action: {}
+        input_button_4_hold_loop:
+          name: Repeat hold action (loop)
+          description: Continuously repeat the hold action while button 4 is held until released.
+          default: false
+          selector:
+            boolean: {}
+        input_button_4_hold_loop_delay:
+          name: Repeat interval
+          description: Time interval in seconds between each repeat while holding.
+          default: 1.0
+          selector:
+            number:
+              min: 0.1
+              max: 10.0
+              step: 0.1
+              unit_of_measurement: s
+              mode: slider
+        input_button_4_release:
+          name: Release action
+          description: Actions to execute when button 4 is released after holding.
+          default: []
+          selector:
+            action: {}
+
+    #--- Section: Debugging --------------#
+    section_debugging:
+      name: Debugging
+      icon: mdi:bug-outline
+      description: Options for troubleshooting and debug logging in Home Assistant.
+      collapsed: true
+      input:
+        input_debug_enable:
+          name: Enable debugging
+          description: Enable detailed debug logging to the Home Assistant system log.
+          default: false
+          selector:
+            boolean: {}
+
+#-----------------------------------------------------------#
+#      Automation Execution & Mode
+#-----------------------------------------------------------#
+mode: parallel
+max: 10
+max_exceeded: silent
+
+trace:
+  stored_traces: 20
+
+#-----------------------------------------------------------#
+#      Trigger Variables
+#-----------------------------------------------------------#
+trigger_variables:
+  config_zwave_device:             !input input_zwave_device
+  config_button_1_hold_loop:       !input input_button_1_hold_loop
+  config_button_1_hold_loop_delay: !input input_button_1_hold_loop_delay
+  config_button_2_hold_loop:       !input input_button_2_hold_loop
+  config_button_2_hold_loop_delay: !input input_button_2_hold_loop_delay
+  config_button_3_hold_loop:       !input input_button_3_hold_loop
+  config_button_3_hold_loop_delay: !input input_button_3_hold_loop_delay
+  config_button_4_hold_loop:       !input input_button_4_hold_loop
+  config_button_4_hold_loop_delay: !input input_button_4_hold_loop_delay
+
+#-----------------------------------------------------------#
+#      Triggers
+#-----------------------------------------------------------#
+triggers:
+  - alias: "Event: Z-Wave JS Central Scene value notification received"
+    trigger: event
+    event_type: zwave_js_value_notification
+    event_data:
+      device_id: !input input_zwave_device
+      command_class: 91
+    id: trigger_zwave_central_scene
+
+#-----------------------------------------------------------#
+#      Variables
+#-----------------------------------------------------------#
+variables:
+  is_system_lifecycle_trigger: >-
+    {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  trigger_device_id: >-
+    {{ trigger.event.data.device_id if trigger is defined and trigger is not none and trigger.event is defined and trigger.event.data is defined else '' }}
+  trigger_property_key_raw: >-
+    {{ trigger.event.data.property_key | default(trigger.event.data.property_key_name, true) | default('', true) if trigger is defined and trigger is not none and trigger.event is defined and trigger.event.data is defined else '' }}
+  property_key: >-
+    {{ (trigger.event.data.property_key | default(trigger.event.data.property_key_name) | default(0)) | int(0) if trigger is defined and trigger is not none and trigger.event is defined and trigger.event.data is defined else 0 }}
+  is_overlay_active: >-
+    {% if trigger_device_id != '' %}
+      {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+      {% if active_overlays is mapping and trigger_device_id in active_overlays %}
+        {% set overlay_info = active_overlays.get(trigger_device_id, {}) %}
+        {% set active_buttons = overlay_info.get('active_buttons', []) %}
+        {{ active_buttons | count == 0 or (property_key | string) in (active_buttons | map('string') | list) }}
+      {% else %}
+        {{ false }}
+      {% endif %}
+    {% else %}
+      {{ false }}
+    {% endif %}
+
+#-----------------------------------------------------------#
+#      Conditions
+#-----------------------------------------------------------#
+conditions:
+  - alias: "Verify: Trigger is not system startup or reload"
+    condition: template
+    value_template: "{{ not is_system_lifecycle_trigger }}"
+  - alias: "Verify: Trigger has a valid event payload"
+    condition: template
+    value_template: "{{ trigger is defined and trigger is not none and trigger.platform | default('') == 'event' and trigger.event is defined }}"
+  - alias: "Verify: No active overlay locks this button on the device"
+    condition: template
+    value_template: "{{ not is_overlay_active }}"
+  - alias: "Verify: Custom conditions if enabled"
+    enabled: !input input_custom_conditions_enable
+    and: !input input_custom_conditions_conditions
+
+#-----------------------------------------------------------#
+#      Actions
+#-----------------------------------------------------------#
+actions:
+  #--- Context Variables ---#
+  - alias: "Variables: Resolve execution context, area, and press details"
+    variables:
+      debug_logger: "logic_group_matrix_router.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
+      trigger_area_id: "{{ area_id(trigger_device_id) | default('', true) }}"
+      trigger_area_name: "{{ area_name(trigger_device_id) | default('', true) }}"
+      notification_value: "{{ trigger.event.data.value if trigger is defined and trigger is not none and trigger.event is defined and trigger.event.data is defined else '' }}"
+
+  #--- Debug Logging ---#
+  - alias: "Log: Configure debug logging level"
+    action: logger.set_level
+    enabled: !input input_debug_enable
+    data: "{{ {debug_logger: 'debug'} }}"
+
+  - alias: "Log: Log button press event"
+    action: system_log.write
+    enabled: !input input_debug_enable
+    data:
+      level: debug
+      logger: "{{ debug_logger }}"
+      message: "[Trigger] Device: {{ trigger_device_id }} | Area: {{ trigger_area_name }} | Button: {{ property_key }} | Action: {{ notification_value }}"
+
+  - alias: "Logic: Identify button pressed via property key"
+    choose:
+      # =======================================================================
+      # BUTTON 1 (top left)
+      # =======================================================================
+      - alias: "Button 1 (top left)"
+        conditions:
+          - alias: "Verify: Property key is 1"
+            condition: template
+            value_template: "{{ property_key == 1 }}"
+        sequence:
+          - alias: "Logic: Select press type for button 1"
+            choose:
+              # Single press
+              - alias: "Single press"
+                conditions:
+                  - alias: "Verify: Value is KeyPressed"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyPressed', 0, '0'] }}"
+                sequence: !input input_button_1_single
+
+              # Double press
+              - alias: "Double press"
+                conditions:
+                  - alias: "Verify: Value is KeyPressed2x"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyPressed2x', 3, '3'] }}"
+                sequence: !input input_button_1_double
+
+              # Hold press
+              - alias: "Hold press"
+                conditions:
+                  - alias: "Verify: Value is KeyHeldDown"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyHeldDown', 2, '2'] }}"
+                sequence:
+                  - alias: "Action: Execute initial hold action for button 1"
+                    sequence: !input input_button_1_hold
+                  - alias: "Logic: Repeat hold action while button 1 is held"
+                    if:
+                      - alias: "Verify: Hold loop is enabled for button 1"
+                        condition: template
+                        value_template: "{{ config_button_1_hold_loop }}"
+                    then:
+                      - alias: "Repeat: Hold action while button 1 is held"
+                        repeat:
+                          while:
+                            - alias: "Verify: Button 1 has not been released and repeat count within limit"
+                              condition: template
+                              value_template: "{{ (wait is not defined or not wait.completed) and repeat.index <= 30 }}"
+                            - alias: "Verify: Button 1 is not locked by an active overlay"
+                              condition: template
+                              value_template: >-
+                                {% if trigger_device_id != '' %}
+                                  {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                                  {% if active_overlays is mapping and trigger_device_id in active_overlays %}
+                                    {% set active_buttons = active_overlays.get(trigger_device_id, {}).get('active_buttons', []) %}
+                                    {{ not (active_buttons | count == 0 or '1' in (active_buttons | map('string') | list)) }}
+                                  {% else %}
+                                    {{ true }}
+                                  {% endif %}
+                                {% else %}
+                                  {{ true }}
+                                {% endif %}
+                          sequence:
+                            - alias: "Wait: Await button 1 release, overlay activation, or repeat interval timeout"
+                              wait_for_trigger:
+                                - alias: "Event: Button 1 released"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyReleased
+                                - alias: "Event: Button 1 single pressed"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyPressed
+                                - alias: "Event: Button 1 double pressed"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyPressed2x
+                                - alias: "Event: Overlay activated on this device"
+                                  trigger: event
+                                  event_type: logic_group_matrix_overlay
+                                  event_data:
+                                    action: activate
+                                    device_id: "{{ trigger_device_id }}"
+                              timeout:
+                                seconds: "{{ config_button_1_hold_loop_delay | float(1.0) }}"
+                              continue_on_timeout: true
+                            - alias: "Logic: Check timeout and repeat hold action for button 1"
+                              if:
+                                - alias: "Verify: Wait timed out and button 1 is still held down"
+                                  condition: template
+                                  value_template: "{{ not wait.completed }}"
+                              then:
+                                - alias: "Action: Execute repeated hold action for button 1"
+                                  sequence: !input input_button_1_hold
+
+              # Release
+              - alias: "Release"
+                conditions:
+                  - alias: "Verify: Value is KeyReleased"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyReleased', 1, '1'] }}"
+                sequence: !input input_button_1_release
+            default:
+              - alias: "Log: Log unhandled press type for button 1"
+                action: system_log.write
+                enabled: !input input_debug_enable
+                data:
+                  level: debug
+                  logger: "{{ debug_logger }}"
+                  message: "[Default] Unhandled press value '{{ notification_value }}' for button 1."
+
+      # =======================================================================
+      # BUTTON 2 (top right)
+      # =======================================================================
+      - alias: "Button 2 (top right)"
+        conditions:
+          - alias: "Verify: Property key is 2"
+            condition: template
+            value_template: "{{ property_key == 2 }}"
+        sequence:
+          - alias: "Logic: Select press type for button 2"
+            choose:
+              # Single press
+              - alias: "Single press"
+                conditions:
+                  - alias: "Verify: Value is KeyPressed"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyPressed', 0, '0'] }}"
+                sequence: !input input_button_2_single
+
+              # Double press
+              - alias: "Double press"
+                conditions:
+                  - alias: "Verify: Value is KeyPressed2x"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyPressed2x', 3, '3'] }}"
+                sequence: !input input_button_2_double
+
+              # Hold press
+              - alias: "Hold press"
+                conditions:
+                  - alias: "Verify: Value is KeyHeldDown"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyHeldDown', 2, '2'] }}"
+                sequence:
+                  - alias: "Action: Execute initial hold action for button 2"
+                    sequence: !input input_button_2_hold
+                  - alias: "Logic: Repeat hold action while button 2 is held"
+                    if:
+                      - alias: "Verify: Hold loop is enabled for button 2"
+                        condition: template
+                        value_template: "{{ config_button_2_hold_loop }}"
+                    then:
+                      - alias: "Repeat: Hold action while button 2 is held"
+                        repeat:
+                          while:
+                            - alias: "Verify: Button 2 has not been released and repeat count within limit"
+                              condition: template
+                              value_template: "{{ (wait is not defined or not wait.completed) and repeat.index <= 30 }}"
+                            - alias: "Verify: Button 2 is not locked by an active overlay"
+                              condition: template
+                              value_template: >-
+                                {% if trigger_device_id != '' %}
+                                  {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                                  {% if active_overlays is mapping and trigger_device_id in active_overlays %}
+                                    {% set active_buttons = active_overlays.get(trigger_device_id, {}).get('active_buttons', []) %}
+                                    {{ not (active_buttons | count == 0 or '2' in (active_buttons | map('string') | list)) }}
+                                  {% else %}
+                                    {{ true }}
+                                  {% endif %}
+                                {% else %}
+                                  {{ true }}
+                                {% endif %}
+                          sequence:
+                            - alias: "Wait: Await button 2 release, overlay activation, or repeat interval timeout"
+                              wait_for_trigger:
+                                - alias: "Event: Button 2 released"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyReleased
+                                - alias: "Event: Button 2 single pressed"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyPressed
+                                - alias: "Event: Button 2 double pressed"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyPressed2x
+                                - alias: "Event: Overlay activated on this device"
+                                  trigger: event
+                                  event_type: logic_group_matrix_overlay
+                                  event_data:
+                                    action: activate
+                                    device_id: "{{ trigger_device_id }}"
+                              timeout:
+                                seconds: "{{ config_button_2_hold_loop_delay | float(1.0) }}"
+                              continue_on_timeout: true
+                            - alias: "Logic: Check timeout and repeat hold action for button 2"
+                              if:
+                                - alias: "Verify: Wait timed out and button 2 is still held down"
+                                  condition: template
+                                  value_template: "{{ not wait.completed }}"
+                              then:
+                                - alias: "Action: Execute repeated hold action for button 2"
+                                  sequence: !input input_button_2_hold
+
+              # Release
+              - alias: "Release"
+                conditions:
+                  - alias: "Verify: Value is KeyReleased"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyReleased', 1, '1'] }}"
+                sequence: !input input_button_2_release
+            default:
+              - alias: "Log: Log unhandled press type for button 2"
+                action: system_log.write
+                enabled: !input input_debug_enable
+                data:
+                  level: debug
+                  logger: "{{ debug_logger }}"
+                  message: "[Default] Unhandled press value '{{ notification_value }}' for button 2."
+
+      # =======================================================================
+      # BUTTON 3 (bottom left)
+      # =======================================================================
+      - alias: "Button 3 (bottom left)"
+        conditions:
+          - alias: "Verify: Property key is 3"
+            condition: template
+            value_template: "{{ property_key == 3 }}"
+        sequence:
+          - alias: "Logic: Select press type for button 3"
+            choose:
+              # Single press
+              - alias: "Single press"
+                conditions:
+                  - alias: "Verify: Value is KeyPressed"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyPressed', 0, '0'] }}"
+                sequence: !input input_button_3_single
+
+              # Double press
+              - alias: "Double press"
+                conditions:
+                  - alias: "Verify: Value is KeyPressed2x"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyPressed2x', 3, '3'] }}"
+                sequence: !input input_button_3_double
+
+              # Hold press
+              - alias: "Hold press"
+                conditions:
+                  - alias: "Verify: Value is KeyHeldDown"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyHeldDown', 2, '2'] }}"
+                sequence:
+                  - alias: "Action: Execute initial hold action for button 3"
+                    sequence: !input input_button_3_hold
+                  - alias: "Logic: Repeat hold action while button 3 is held"
+                    if:
+                      - alias: "Verify: Hold loop is enabled for button 3"
+                        condition: template
+                        value_template: "{{ config_button_3_hold_loop }}"
+                    then:
+                      - alias: "Repeat: Hold action while button 3 is held"
+                        repeat:
+                          while:
+                            - alias: "Verify: Button 3 has not been released and repeat count within limit"
+                              condition: template
+                              value_template: "{{ (wait is not defined or not wait.completed) and repeat.index <= 30 }}"
+                            - alias: "Verify: Button 3 is not locked by an active overlay"
+                              condition: template
+                              value_template: >-
+                                {% if trigger_device_id != '' %}
+                                  {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                                  {% if active_overlays is mapping and trigger_device_id in active_overlays %}
+                                    {% set active_buttons = active_overlays.get(trigger_device_id, {}).get('active_buttons', []) %}
+                                    {{ not (active_buttons | count == 0 or '3' in (active_buttons | map('string') | list)) }}
+                                  {% else %}
+                                    {{ true }}
+                                  {% endif %}
+                                {% else %}
+                                  {{ true }}
+                                {% endif %}
+                          sequence:
+                            - alias: "Wait: Await button 3 release, overlay activation, or repeat interval timeout"
+                              wait_for_trigger:
+                                - alias: "Event: Button 3 released"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyReleased
+                                - alias: "Event: Button 3 single pressed"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyPressed
+                                - alias: "Event: Button 3 double pressed"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyPressed2x
+                                - alias: "Event: Overlay activated on this device"
+                                  trigger: event
+                                  event_type: logic_group_matrix_overlay
+                                  event_data:
+                                    action: activate
+                                    device_id: "{{ trigger_device_id }}"
+                              timeout:
+                                seconds: "{{ config_button_3_hold_loop_delay | float(1.0) }}"
+                              continue_on_timeout: true
+                            - alias: "Logic: Check timeout and repeat hold action for button 3"
+                              if:
+                                - alias: "Verify: Wait timed out and button 3 is still held down"
+                                  condition: template
+                                  value_template: "{{ not wait.completed }}"
+                              then:
+                                - alias: "Action: Execute repeated hold action for button 3"
+                                  sequence: !input input_button_3_hold
+
+              # Release
+              - alias: "Release"
+                conditions:
+                  - alias: "Verify: Value is KeyReleased"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyReleased', 1, '1'] }}"
+                sequence: !input input_button_3_release
+            default:
+              - alias: "Log: Log unhandled press type for button 3"
+                action: system_log.write
+                enabled: !input input_debug_enable
+                data:
+                  level: debug
+                  logger: "{{ debug_logger }}"
+                  message: "[Default] Unhandled press value '{{ notification_value }}' for button 3."
+
+      # =======================================================================
+      # BUTTON 4 (bottom right)
+      # =======================================================================
+      - alias: "Button 4 (bottom right)"
+        conditions:
+          - alias: "Verify: Property key is 4"
+            condition: template
+            value_template: "{{ property_key == 4 }}"
+        sequence:
+          - alias: "Logic: Select press type for button 4"
+            choose:
+              # Single press
+              - alias: "Single press"
+                conditions:
+                  - alias: "Verify: Value is KeyPressed"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyPressed', 0, '0'] }}"
+                sequence: !input input_button_4_single
+
+              # Double press
+              - alias: "Double press"
+                conditions:
+                  - alias: "Verify: Value is KeyPressed2x"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyPressed2x', 3, '3'] }}"
+                sequence: !input input_button_4_double
+
+              # Hold press
+              - alias: "Hold press"
+                conditions:
+                  - alias: "Verify: Value is KeyHeldDown"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyHeldDown', 2, '2'] }}"
+                sequence:
+                  - alias: "Action: Execute initial hold action for button 4"
+                    sequence: !input input_button_4_hold
+                  - alias: "Logic: Repeat hold action while button 4 is held"
+                    if:
+                      - alias: "Verify: Hold loop is enabled for button 4"
+                        condition: template
+                        value_template: "{{ config_button_4_hold_loop }}"
+                    then:
+                      - alias: "Repeat: Hold action while button 4 is held"
+                        repeat:
+                          while:
+                            - alias: "Verify: Button 4 has not been released and repeat count within limit"
+                              condition: template
+                              value_template: "{{ (wait is not defined or not wait.completed) and repeat.index <= 30 }}"
+                            - alias: "Verify: Button 4 is not locked by an active overlay"
+                              condition: template
+                              value_template: >-
+                                {% if trigger_device_id != '' %}
+                                  {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                                  {% if active_overlays is mapping and trigger_device_id in active_overlays %}
+                                    {% set active_buttons = active_overlays.get(trigger_device_id, {}).get('active_buttons', []) %}
+                                    {{ not (active_buttons | count == 0 or '4' in (active_buttons | map('string') | list)) }}
+                                  {% else %}
+                                    {{ true }}
+                                  {% endif %}
+                                {% else %}
+                                  {{ true }}
+                                {% endif %}
+                          sequence:
+                            - alias: "Wait: Await button 4 release, overlay activation, or repeat interval timeout"
+                              wait_for_trigger:
+                                - alias: "Event: Button 4 released"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyReleased
+                                - alias: "Event: Button 4 single pressed"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyPressed
+                                - alias: "Event: Button 4 double pressed"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: KeyPressed2x
+                                - alias: "Event: Overlay activated on this device"
+                                  trigger: event
+                                  event_type: logic_group_matrix_overlay
+                                  event_data:
+                                    action: activate
+                                    device_id: "{{ trigger_device_id }}"
+                              timeout:
+                                seconds: "{{ config_button_4_hold_loop_delay | float(1.0) }}"
+                              continue_on_timeout: true
+                            - alias: "Logic: Check timeout and repeat hold action for button 4"
+                              if:
+                                - alias: "Verify: Wait timed out and button 4 is still held down"
+                                  condition: template
+                                  value_template: "{{ not wait.completed }}"
+                              then:
+                                - alias: "Action: Execute repeated hold action for button 4"
+                                  sequence: !input input_button_4_hold
+
+              # Release
+              - alias: "Release"
+                conditions:
+                  - alias: "Verify: Value is KeyReleased"
+                    condition: template
+                    value_template: "{{ notification_value in ['KeyReleased', 1, '1'] }}"
+                sequence: !input input_button_4_release
+            default:
+              - alias: "Log: Log unhandled press type for button 4"
+                action: system_log.write
+                enabled: !input input_debug_enable
+                data:
+                  level: debug
+                  logger: "{{ debug_logger }}"
+                  message: "[Default] Unhandled press value '{{ notification_value }}' for button 4."
+
+    # =======================================================================
+    # DEFAULT (unhandled property key)
+    # =======================================================================
+    default:
+      - alias: "Log: Log unhandled button press event"
+        action: system_log.write
+        enabled: !input input_debug_enable
+        data:
+          level: debug
+          logger: "{{ debug_logger }}"
+          message: "[Default] Unhandled button press event for property key {{ property_key }}."

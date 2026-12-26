@@ -1,0 +1,416 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Opsæt Logic Group Matrix",
+        "description": "Konfigurér Z-Wave LED-pacing, samtidighed og overlay failsafe-indstillinger. Opdagede Matrix-kontakter via Z-Wave JS: {discovered_count}.",
+        "data": {
+          "overlay_pacing_ms": "Overlay-pacing mellem knapper (ms)",
+          "status_pacing_ms": "Status-LED-pacing mellem knapper (ms)",
+          "max_concurrent_nodes": "Maksimalt antal samtidige Z-Wave-noder",
+          "failsafe_timeout_seconds": "Standard overlay failsafe-timeout (sekunder)",
+          "legacy_two_step_reset": "Ældre 2-trins CC 51-nulstilling"
+        },
+        "data_description": {
+          "overlay_pacing_ms": "Pause mellem efterfølgende knap-endepunkter på samme kontakt under interaktive overlays.",
+          "status_pacing_ms": "Pause mellem efterfølgende knap-endepunkter på samme kontakt under baggrundsopdateringer af status-LED'er.",
+          "max_concurrent_nodes": "Begrænser hvor mange Matrix-kontakter der modtager Z-Wave-trafik samtidigt for at undgå overbelastning af Z-Wave-controlleren.",
+          "failsafe_timeout_seconds": "Automatisk oplåsning og gendannelse af status-LED'er, hvis en overlay-automatisering fejler uden at kalde deactivate_overlay.",
+          "legacy_two_step_reset": "Slå kun til hvis en ældre firmware kræver en midlertidig direkte overstyring før skrivning til permanente statusregistre."
+        }
+      },
+      "reconfigure": {
+        "title": "Omkonfigurér Logic Group Matrix",
+        "description": "Opdatér Z-Wave-pacing, samtidighed, failsafe og kompatibilitetsindstillinger.",
+        "data": {
+          "overlay_pacing_ms": "Overlay-pacing mellem knapper (ms)",
+          "status_pacing_ms": "Status-LED-pacing mellem knapper (ms)",
+          "max_concurrent_nodes": "Maksimalt antal samtidige Z-Wave-noder",
+          "failsafe_timeout_seconds": "Standard overlay failsafe-timeout (sekunder)",
+          "legacy_two_step_reset": "Ældre 2-trins CC 51-nulstilling"
+        },
+        "data_description": {
+          "overlay_pacing_ms": "Pause mellem efterfølgende knap-endepunkter på samme kontakt under interaktive overlays.",
+          "status_pacing_ms": "Pause mellem efterfølgende knap-endepunkter på samme kontakt under baggrundsopdateringer af status-LED'er.",
+          "max_concurrent_nodes": "Begrænser hvor mange Matrix-kontakter der modtager Z-Wave-trafik samtidigt for at undgå overbelastning af Z-Wave-controlleren.",
+          "failsafe_timeout_seconds": "Automatisk oplåsning og gendannelse af status-LED'er, hvis en overlay-automatisering fejler uden at kalde deactivate_overlay.",
+          "legacy_two_step_reset": "Slå kun til hvis en ældre firmware kræver en midlertidig direkte overstyring før skrivning til permanente statusregistre."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Logic Group Matrix er allerede konfigureret.",
+      "zwave_js_not_loaded": "Z-Wave JS skal være konfigureret og indlæst før opsætning af Logic Group Matrix.",
+      "reconfigure_successful": "Konfigurationen er opdateret."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Logic Group Matrix indstillinger",
+        "description": "Finjustér Z-Wave CC 51-pacing, global samtidighed og overlay failsafe-adfærd.",
+        "data": {
+          "overlay_pacing_ms": "Overlay-pacing mellem knapper (ms)",
+          "status_pacing_ms": "Status-LED-pacing mellem knapper (ms)",
+          "max_concurrent_nodes": "Maksimalt antal samtidige Z-Wave-noder",
+          "failsafe_timeout_seconds": "Standard overlay failsafe-timeout (sekunder)",
+          "legacy_two_step_reset": "Ældre 2-trins CC 51-nulstilling"
+        },
+        "data_description": {
+          "overlay_pacing_ms": "Pause mellem efterfølgende knap-endepunkter på samme kontakt under interaktive overlays.",
+          "status_pacing_ms": "Pause mellem efterfølgende knap-endepunkter på samme kontakt under baggrundsopdateringer af status-LED'er.",
+          "max_concurrent_nodes": "Begrænser hvor mange Matrix-kontakter der modtager Z-Wave-trafik samtidigt for at undgå overbelastning af Z-Wave-controlleren.",
+          "failsafe_timeout_seconds": "Automatisk oplåsning og gendannelse af status-LED'er, hvis en overlay-automatisering fejler uden at kalde deactivate_overlay.",
+          "legacy_two_step_reset": "Slå kun til hvis en ældre firmware kræver en midlertidig direkte overstyring før skrivning til permanente statusregistre."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_overlays": {
+        "name": "Aktive overlays"
+      }
+    },
+    "binary_sensor": {
+      "overlay_active": {
+        "name": "Overlay aktiv"
+      }
+    },
+    "button": {
+      "sync_leds": {
+        "name": "Synkronisér LED'er"
+      }
+    }
+  },
+  "exceptions": {
+    "integration_not_loaded": {
+      "message": "Logic Group Matrix er ikke konfigureret eller indlæst."
+    },
+    "missing_device_id": {
+      "message": "Mindst ét Matrix Z-Wave enheds-ID skal angives."
+    },
+    "invalid_batch_id": {
+      "message": "Status-LED-batch '{batch_id}' findes ikke eller er udløbet."
+    },
+    "unsupported_device": {
+      "message": "Enheden '{device_id}' er ikke en understøttet Logic Group Matrix-kontakt (ZRB5120 eller ZDB5100)."
+    }
+  },
+  "services": {
+    "set_led": {
+      "name": "Sæt LED",
+      "description": "Styr RGB LED-farver, statusregistre, hardware-blink og lysstyrke på Logic Group Matrix-vægkontakter via CC 51.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix-enhed",
+          "description": "Enkelt Logic Group Matrix Z-Wave-enhed."
+        },
+        "device_ids": {
+          "name": "Matrix-enheder",
+          "description": "Én eller flere Logic Group Matrix Z-Wave-enheder."
+        },
+        "leds": {
+          "name": "LED-konfiguration pr. knap",
+          "description": "Ordbog der mapper knapnumre (1 til 4) til forudindstillede farver, RGB-lister eller detaljerede objekter."
+        },
+        "buttons": {
+          "name": "Knapper",
+          "description": "Knapper (1 til 4) der skal opdateres, når LED-konfiguration pr. knap ikke benyttes."
+        },
+        "color_preset": {
+          "name": "Forudindstillet farve",
+          "description": "Navngivet farve eller brugerdefineret RGB."
+        },
+        "rgb_color": {
+          "name": "Brugerdefineret RGB-farve",
+          "description": "Brugerdefineret RGB-farve [rød, grøn, blå]."
+        },
+        "brightness": {
+          "name": "Lysstyrke",
+          "description": "LED-lysstyrke i procent (0 til 100)."
+        },
+        "mode": {
+          "name": "LED-tilstand",
+          "description": "Målregister for CC 51-hardwarestyring."
+        },
+        "blink": {
+          "name": "Hardware-blink",
+          "description": "Aktivér hardware-styret LED-blink."
+        },
+        "blink_interval": {
+          "name": "Blinkhastighed",
+          "description": "Halvperiode for hardware-blink i enheder af 0,1 s (1 til 15)."
+        },
+        "clear_unselected": {
+          "name": "Sluk ikke-valgte knapper",
+          "description": "Sluk øvrige knapper der ikke indgår i kommandoen."
+        },
+        "force": {
+          "name": "Tving afsendelse",
+          "description": "Omgå LED-cachen og send selvom den cachede tilstand allerede matcher."
+        }
+      }
+    },
+    "activate_overlay": {
+      "name": "Aktivér overlay",
+      "description": "Lås knapper atomisk i overlay-registeret, start failsafe-watchdog og send overlay-LED'er med høj prioritet.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix-enhed",
+          "description": "Mål-enhed for Logic Group Matrix Z-Wave-kontakt."
+        },
+        "overlay_type": {
+          "name": "Overlay-type",
+          "description": "Identifikator for det aktive overlay (f.eks. playlist_picker eller generic)."
+        },
+        "active_buttons": {
+          "name": "Aktive knapper",
+          "description": "Knapper der låses af overlayet. Standard er knapperne i LED-konfigurationen eller alle 4 knapper."
+        },
+        "leds": {
+          "name": "Overlay LED-konfiguration",
+          "description": "Midlertidig overstyring pr. knap der sendes straks ved aktivering."
+        },
+        "brightness": {
+          "name": "Lysstyrke",
+          "description": "Standard LED-lysstyrke i procent for overlay-knapper."
+        },
+        "blink": {
+          "name": "Hardware-blink",
+          "description": "Standard hardware-blink for overlay-knapper."
+        },
+        "blink_interval": {
+          "name": "Blinkhastighed",
+          "description": "Standard halvperiode for hardware-blink i enheder af 0,1 s."
+        },
+        "metadata": {
+          "name": "Metadata",
+          "description": "Valgfri nøgle-værdi-ordbog der gemmes med den aktive overlay-session."
+        },
+        "failsafe_timeout": {
+          "name": "Failsafe-timeout",
+          "description": "Valgfri failsafe-timeout i sekunder for dette overlay (0 deaktiverer watchdog)."
+        },
+        "fire_event": {
+          "name": "Udsend livscyklus-hændelse",
+          "description": "Udsend en logic_group_matrix_overlay-hændelse med action activate."
+        }
+      }
+    },
+    "update_overlay": {
+      "name": "Opdatér overlay",
+      "description": "Opdatér metadata, låste knapper og/eller live LED'er for en allerede aktiv overlay-session.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix-enhed",
+          "description": "Mål-enhed for Logic Group Matrix Z-Wave-kontakt."
+        },
+        "overlay_type": {
+          "name": "Overlay-type",
+          "description": "Valgfri opdateret overlay-identifikator."
+        },
+        "active_buttons": {
+          "name": "Aktive knapper",
+          "description": "Valgfri opdateret liste af låste knapper."
+        },
+        "leds": {
+          "name": "Overlay LED-konfiguration",
+          "description": "Valgfri overstyring pr. knap sendt med høj prioritet."
+        },
+        "brightness": {
+          "name": "Lysstyrke",
+          "description": "Standard lysstyrke i procent for opdaterede LED'er."
+        },
+        "blink": {
+          "name": "Hardware-blink",
+          "description": "Standard hardware-blink for opdaterede LED'er."
+        },
+        "blink_interval": {
+          "name": "Blinkhastighed",
+          "description": "Standard halvperiode for hardware-blink i enheder af 0,1 s."
+        },
+        "metadata": {
+          "name": "Metadata",
+          "description": "Valgfri ordbog der flettes ind i den aktive overlay-sessions metadata."
+        },
+        "force": {
+          "name": "Tving afsendelse",
+          "description": "Omgå LED-cachen for denne opdatering."
+        }
+      }
+    },
+    "deactivate_overlay": {
+      "name": "Deaktivér overlay",
+      "description": "Frigiv en aktiv overlay-lås og gendan straks cachede permanente status-LED'er på de berørte knapper.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix-enhed",
+          "description": "Mål-enhed for Logic Group Matrix Z-Wave-kontakt."
+        },
+        "restore_status_leds": {
+          "name": "Gendan status-LED'er",
+          "description": "Gendan straks cachede permanente status-LED'er på de knapper overlayet berørte."
+        },
+        "event_action": {
+          "name": "Hændelseshandling",
+          "description": "Handlingsværdi i logic_group_matrix_overlay-hændelsen (f.eks. deactivate, timeout eller playing)."
+        },
+        "event_data": {
+          "name": "Ekstra hændelsesdata",
+          "description": "Valgfri ekstra felter der flettes ind i livscyklus-hændelsen."
+        },
+        "fire_event": {
+          "name": "Udsend livscyklus-hændelse",
+          "description": "Udsend en logic_group_matrix_overlay-afslutningshændelse."
+        }
+      }
+    },
+    "clear_overlays": {
+      "name": "Ryd alle overlays",
+      "description": "Frigiv alle aktive overlay-sessioner på samtlige Logic Group Matrix-kontakter.",
+      "fields": {
+        "restore_status_leds": {
+          "name": "Gendan status-LED'er",
+          "description": "Gendan straks cachede permanente status-LED'er på alle ryddede kontakter."
+        },
+        "fire_event": {
+          "name": "Udsend livscyklus-hændelse",
+          "description": "Udsend logic_group_matrix_overlay deactivate-hændelser for hver ryddet kontakt."
+        }
+      }
+    },
+    "begin_status_batch": {
+      "name": "Start status-LED-batch",
+      "description": "Start en midlertidig RAM-baseret first-claim-wins batch til prioritetsbaseret status-LED-evaluering."
+    },
+    "claim_status_buttons": {
+      "name": "Tildel status-LED-knapper",
+      "description": "Tildel ubesatte knapper i en aktiv status-LED-batch.",
+      "fields": {
+        "batch_id": {
+          "name": "Batch-ID",
+          "description": "Identifikator returneret fra begin_status_batch."
+        },
+        "buttons": {
+          "name": "Knapper",
+          "description": "Knapper (1 til 4) der tildeles i denne prioritetstilstand."
+        },
+        "color": {
+          "name": "Farve",
+          "description": "Forudindstillet farvenavn eller RGB-liste [rød, grøn, blå]."
+        },
+        "brightness": {
+          "name": "Lysstyrke",
+          "description": "LED-lysstyrke i procent (0 til 100)."
+        },
+        "mode": {
+          "name": "LED-tilstand",
+          "description": "Hardware LED-registertilstand."
+        },
+        "blink": {
+          "name": "Hardware-blink",
+          "description": "Aktivér hardware-blink for tildelte knapper."
+        },
+        "blink_interval": {
+          "name": "Blinkhastighed",
+          "description": "Halvperiode for hardware-blink i enheder af 0,1 s (1 til 15)."
+        },
+        "clear_unselected": {
+          "name": "Sluk ikke-valgte knapper",
+          "description": "Tildel alle resterende ubesatte knapper som slukket."
+        }
+      }
+    },
+    "commit_status_batch": {
+      "name": "Udfør status-LED-batch",
+      "description": "Opdatér shadow-cachen og udsend kun ændrede, ulåste knapper til alle valgte Matrix-kontakter.",
+      "fields": {
+        "batch_id": {
+          "name": "Batch-ID",
+          "description": "Identifikator returneret fra begin_status_batch."
+        },
+        "device_id": {
+          "name": "Matrix-enhed",
+          "description": "Enkelt Logic Group Matrix mål-enhed."
+        },
+        "device_ids": {
+          "name": "Matrix-enheder",
+          "description": "Én eller flere Logic Group Matrix mål-enheder."
+        },
+        "force": {
+          "name": "Tving afsendelse",
+          "description": "Omgå LED-cache-diffing og send alle ulåste tildelte knapper."
+        }
+      }
+    },
+    "configure_device": {
+      "name": "Konfigurér Matrix-enhed",
+      "description": "Anvend modelsikre Z-Wave konfigurationsparametre for Matrix ZRB5120 (Param 1-4) eller ZDB5100 (kun Param 1) samt Central Scene og udvidet LED-styring.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix-enhed",
+          "description": "Enkelt Logic Group Matrix mål-enhed."
+        },
+        "device_ids": {
+          "name": "Matrix-enheder",
+          "description": "Én eller flere Logic Group Matrix mål-enheder."
+        },
+        "decouple_outputs": {
+          "name": "Afkobl lokale udgange",
+          "description": "Afkobl tangenter fra interne relæer (ZRB5120 Param 1-4) eller intern lysdæmper (ZDB5100 kun Param 1)."
+        },
+        "enable_central_scene": {
+          "name": "Aktivér Central Scene",
+          "description": "Sæt Parameter 7 til 1 så knaptryk udsender Central Scene-hændelser."
+        },
+        "enable_enhanced_led": {
+          "name": "Aktivér udvidet LED-styring",
+          "description": "Sæt Parameter 10 til 1 for at åbne udvidet CC 51 warmWhite-bitmaske og hardware-blink."
+        },
+        "disable_local_led_indication": {
+          "name": "Deaktivér lokalt LED-trykblink",
+          "description": "Sæt Parameter 20, 28, 36 og 44 til 0 så knaptryk aldrig udløser det indbyggede 5-sekunders lokale LED-blink."
+        },
+        "debounce_ms": {
+          "name": "Prel-filtertid på knapper",
+          "description": "Valgfri Parameter 11 prel-filter i millisekunder (10 til 2550 ms, standard 50 ms)."
+        },
+        "press_threshold_ms": {
+          "name": "Tærskelværdi for knaptryk",
+          "description": "Valgfri Parameter 12 aktiveringstærskel i millisekunder (10 til 2550 ms, standard 200 ms)."
+        },
+        "hold_threshold_ms": {
+          "name": "Tærskelværdi for holdt knap",
+          "description": "Valgfri Parameter 13 hold-tærskel i millisekunder (10 til 2550 ms, standard 500 ms)."
+        }
+      }
+    },
+    "set_global_rgb_level": {
+      "name": "Sæt globalt RGB-niveau",
+      "description": "Sæt Parameter 14 (fælles rød, grøn og blå master-lysstyrke på tværs af alle 4 knapper) i én samlet Z-Wave-pakke pr. kontakt.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix-enhed",
+          "description": "Enkelt Logic Group Matrix mål-enhed."
+        },
+        "device_ids": {
+          "name": "Matrix-enheder",
+          "description": "Én eller flere Logic Group Matrix mål-enheder."
+        },
+        "red": {
+          "name": "Rødt niveau",
+          "description": "Global skalering af rød kanal (0 til 255)."
+        },
+        "green": {
+          "name": "Grønt niveau",
+          "description": "Global skalering af grøn kanal (0 til 255)."
+        },
+        "blue": {
+          "name": "Blåt niveau",
+          "description": "Global skalering af blå kanal (0 til 255)."
+        }
+      }
+    }
+  }
+}

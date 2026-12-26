@@ -1,0 +1,1445 @@
+#-----------------------------------------------------------#
+#      Blueprint - Logic Group Matrix overlay - Generic
+#      Author: matjak
+#-----------------------------------------------------------#
+
+blueprint:
+  name: "Logic Group Matrix overlay - Generic"
+  author: matjak
+  source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_generic.yaml
+  description: |
+    ## Summary
+    Fully customizable, generic transient overlay blueprint for Logic Group Logic Group Matrix and ZDB5100 wall controllers. Illuminates buttons with custom LED colors and hardware blinking, locks active buttons atomically via the Logic Group Matrix integration, executes single or double press actions, and immediately restores cached permanent status LEDs upon dismissal.
+
+    ## Key features
+    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Versatile interaction modes: Supports both single-shot picker mode and persistent panel mode.
+    - Selective button locking: Only enabled buttons are locked in `sensor.logic_group_matrix_active_overlays`, leaving unassigned buttons free for normal room lighting.
+    - Dual triggering: Supports on-demand activation via `logic_group_matrix_overlay` as well as custom triggers and prerequisite conditions.
+    - Rich button configuration: Preset or RGB colors, initial blinking, single-press and double-press actions, dismiss button role, and visual confirmation feedback.
+    - Zero dark flash handover: `logic_group_matrix.deactivate_overlay` restores cached status LEDs directly on touched buttons.
+
+    ## Requirements
+    - Home Assistant 2026.3.0 or newer.
+    - Logic Group Matrix custom integration (`logic_group_matrix`).
+
+    ## Usage notes
+    - Assign one or more Logic Group Matrix wall controllers and configure button slots and triggers.
+    - Run `logic_group_matrix.configure_device` once on each controller to decouple local outputs and enable Parameter 10.
+    <details>
+    <summary>Event specification: Overlay lifecycle events (logic_group_matrix_overlay)</summary>
+
+    ### Inbound activation event structure
+    - `event_type`: `logic_group_matrix_overlay`
+    - `action`: `activate`
+    - `overlay_type`: Configured overlay identifier (from `input_overlay_type`).
+    - `device_id`: Target wall controller device ID.
+
+    ### Outbound lifecycle event structure
+    - `event_type`: `logic_group_matrix_overlay`
+    - `action`: `buffering`, `timeout`, or `deactivate`.
+    - `overlay_type`: Configured overlay identifier.
+    - `device_id`: Target wall controller device ID.
+
+    ### Example: Dispatching overlay activation
+    ```yaml
+    action: homeassistant.fire_event
+    data:
+      event_type: logic_group_matrix_overlay
+      event_data:
+        action: activate
+        overlay_type: generic_overlay
+        device_id: "<your_matrix_device_id>"
+    ```
+    </details>
+  domain: automation
+  homeassistant:
+    min_version: "2026.3.0"
+
+  #-----------------------------------------------------------#
+  #      Inputs
+  #-----------------------------------------------------------#
+  input:
+    #--- Section: Devices --------------#
+    section_devices:
+      name: Devices
+      icon: mdi:remote
+      description: Target Logic Group Matrix wall switches for this overlay.
+      collapsed: false
+      input:
+        input_zwave_devices:
+          name: Logic Group Matrix devices
+          description: Select one or more target wall switch devices to bind to this overlay. Acts as a device filter when multiple overlays exist in the house (leave empty to respond to any switch).
+          default: []
+          selector:
+            device:
+              multiple: true
+              integration: zwave_js
+              manufacturer: Logic Group
+
+    #--- Section: Overlays --------------#
+    section_overlays:
+      name: Overlays
+      icon: mdi:layers-outline
+      description: Overlay registration and LED brightness controls.
+      collapsed: true
+      input:
+
+        input_overlay_brightness:
+          name: Overlay LED brightness (%)
+          description: LED brightness percentage for buttons while this overlay is active.
+          default: 80
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    #--- Section: Dismissal --------------#
+    section_dismiss:
+      name: Dismissal
+      icon: mdi:close-circle-outline
+      description: Automatic timeout and manual gesture dismissal controls.
+      collapsed: true
+      input:
+        input_dismiss_timeout_enable:
+          name: Enable automatic timeout
+          description: Automatically close the overlay after a period of inactivity.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_timeout:
+          name: Inactivity timeout (seconds)
+          description: Number of seconds before the overlay automatically closes if no button is pressed.
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 300
+              step: 5
+              unit_of_measurement: s
+              mode: slider
+
+        input_dismiss_manual_enable:
+          name: Enable manual dismiss
+          description: Allow closing the overlay manually before the timeout expires.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_gestures:
+          name: Dismiss gesture
+          description: Select which gesture(s) trigger an immediate manual dismissal.
+          default: hold
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Button hold (press and hold 0.5s)"
+                  value: hold
+                - label: "Double click"
+                  value: double_press
+                - label: "Both button hold and double click"
+                  value: both
+                - label: "Disabled (timeout only)"
+                  value: disabled
+
+        input_dismiss_buttons:
+          name: Dismiss buttons
+          description: Select which physical buttons can dismiss the overlay (leave empty or select all for any button).
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_external_dismiss_entity:
+          name: External dismiss entity (optional)
+          description: Optional entity (such as binary sensor, door contact, or input boolean) that automatically dismisses this overlay when reaching the specified target state.
+          default: ""
+          selector:
+            entity: {}
+
+        input_external_dismiss_to_state:
+          name: External dismiss target state
+          description: "Target state of the external dismiss entity that triggers dismissal (default: off)."
+          default: "off"
+          selector:
+            text: {}
+
+        input_on_dismiss_action:
+          name: On-dismiss action (optional)
+          description: Actions to execute when the overlay is dismissed without completing an action (e.g. on timeout, cancellation, or dismiss button).
+          default: []
+          selector:
+            action: {}
+
+        input_active_selection_helper:
+          name: Active selection helper (optional)
+          description: Optional input_text helper updated with the title of the executed button upon selection.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: input_text
+
+    #--- Section: Triggers --------------#
+    section_triggers:
+      name: Triggers
+      icon: mdi:bell-ring-outline
+      description: Configure triggers that activate this overlay.
+      collapsed: true
+      input:
+        input_event_trigger_enable:
+          name: Enable overlay event trigger
+          description: Enable activation via logic_group_matrix_overlay events from other automations, wall switches, or dashboards.
+          default: true
+          selector:
+            boolean: {}
+
+        input_custom_triggers_enable:
+          name: Enable custom triggers
+          description: Enable evaluating custom triggers such as motion sensors, door contacts, timers, or schedules.
+          default: false
+          selector:
+            boolean: {}
+
+        input_custom_triggers:
+          name: Custom triggers
+          description: Additional triggers (state, time, numeric_state, or template) that activate this overlay.
+          default: []
+          selector:
+            trigger: {}
+
+    #--- Section: Conditions --------------#
+    section_conditions:
+      name: Conditions
+      icon: mdi:filter-cog
+      description: Prerequisites that must be satisfied before activating this overlay.
+      collapsed: true
+      input:
+        input_custom_conditions_enable:
+          name: Enable prerequisite conditions
+          description: Enable checking prerequisite conditions before activating this overlay.
+          default: false
+          selector:
+            boolean: {}
+
+        input_custom_conditions:
+          name: Prerequisite conditions
+          description: Conditions that must all be met for this overlay to activate.
+          default: []
+          selector:
+            condition: {}
+
+        input_bypass_conditions_for_event:
+          name: Bypass conditions for manual event trigger
+          description: Allow manual on-demand activation events to bypass prerequisite conditions (such as dark lux or time windows).
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Behavior --------------#
+    section_behavior:
+      name: Behavior and feedback
+      icon: mdi:tune-vertical
+      description: Interaction mode, selection timeout, and visual feedback.
+      collapsed: false
+      input:
+        input_interaction_mode:
+          name: Interaction mode
+          description: Select whether the overlay closes after the first button press or remains open across multiple presses.
+          default: single_shot
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Single-shot mode (dismiss after first action)"
+                  value: single_shot
+                - label: "Persistent panel mode (remain open for multiple presses)"
+                  value: persistent
+
+        input_visual_feedback:
+          name: Visual feedback style
+          description: Visual confirmation displayed on the wall controller when a valid button is pressed.
+          default: blink
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Blink selected button LED"
+                  value: blink
+                - label: "Solid confirmation color"
+                  value: solid
+                - label: "Instant exit without feedback delay"
+                  value: none
+
+        input_feedback_color:
+          name: Solid confirmation color
+          description: LED color displayed on the selected button when visual feedback style is set to solid confirmation color.
+          default: green
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Green"
+                  value: green
+                - label: "Red"
+                  value: red
+                - label: "Blue"
+                  value: blue
+                - label: "Yellow"
+                  value: yellow
+                - label: "Cyan"
+                  value: cyan
+                - label: "Purple/magenta"
+                  value: magenta
+                - label: "White"
+                  value: white
+                - label: "Orange"
+                  value: orange
+
+        input_feedback_duration_seconds:
+          name: Feedback duration (seconds)
+          description: Duration in seconds to display the visual confirmation feedback before concluding or resetting.
+          default: 1.5
+          selector:
+            number:
+              min: 0.5
+              max: 5.0
+              step: 0.5
+              unit_of_measurement: s
+              mode: slider
+
+        input_unassigned_button_action:
+          name: Unassigned button behavior
+          description: Action taken when a button that is disabled or not part of this overlay is pressed while active.
+          default: dismiss
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Dismiss overlay on press of unassigned button"
+                  value: dismiss
+                - label: "Ignore press on unassigned button"
+                  value: ignore
+
+    #--- Section: Button 1 (top left) --------------#
+    section_button_1:
+      name: Button 1 (top left)
+      icon: mdi:numeric-1-box-outline
+      description: Configuration for button 1 (top left).
+      collapsed: true
+      input:
+        input_button_1_enable:
+          name: Enable button 1
+          description: Enable or disable button 1 in this overlay. When disabled, button 1 remains available for normal room lighting.
+          default: true
+          selector:
+            boolean: {}
+
+        input_button_1_title:
+          name: Button 1 title
+          description: Descriptive title for button 1 (saved to helper if configured and dispatched in events).
+          default: "Button 1"
+          selector:
+            text: {}
+
+        input_button_1_role:
+          name: Button 1 role
+          description: Functional role for button 1. Choose action to execute actions or dismiss to close the overlay immediately.
+          default: action
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Execute configured actions"
+                  value: action
+                - label: "Dismiss overlay"
+                  value: dismiss
+
+        input_button_1_color:
+          name: Button 1 LED color
+          description: Indicator color for button 1 while the overlay is active.
+          default:
+            active_choice: Preset
+            Preset: "green"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Green"
+                          value: "green"
+                        - label: "Red"
+                          value: "red"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_button_1_blink:
+          name: Button 1 initial LED blinking
+          description: Blink button 1 hardware LED while awaiting user selection.
+          default: false
+          selector:
+            boolean: {}
+
+        input_button_1_action:
+          name: Button 1 single press action
+          description: Actions to execute when button 1 is pressed once.
+          default: []
+          selector:
+            action: {}
+
+        input_button_1_action_double:
+          name: Button 1 double press action (optional)
+          description: Actions to execute when button 1 is double pressed. If left empty, a double press falls back to the single press action.
+          default: []
+          selector:
+            action: {}
+
+        input_button_1_dismiss_after_action:
+          name: Dismiss overlay after button 1 action
+          description: Close the overlay immediately after button 1 actions finish executing (in persistent mode, turning this off keeps the overlay open).
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Button 2 (top right) --------------#
+    section_button_2:
+      name: Button 2 (top right)
+      icon: mdi:numeric-2-box-outline
+      description: Configuration for button 2 (top right).
+      collapsed: true
+      input:
+        input_button_2_enable:
+          name: Enable button 2
+          description: Enable or disable button 2 in this overlay. When disabled, button 2 remains available for normal room lighting.
+          default: true
+          selector:
+            boolean: {}
+
+        input_button_2_title:
+          name: Button 2 title
+          description: Descriptive title for button 2 (saved to helper if configured and dispatched in events).
+          default: "Button 2"
+          selector:
+            text: {}
+
+        input_button_2_role:
+          name: Button 2 role
+          description: Functional role for button 2. Choose action to execute actions or dismiss to close the overlay immediately.
+          default: action
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Execute configured actions"
+                  value: action
+                - label: "Dismiss overlay"
+                  value: dismiss
+
+        input_button_2_color:
+          name: Button 2 LED color
+          description: Indicator color for button 2 while the overlay is active.
+          default:
+            active_choice: Preset
+            Preset: "orange"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Red"
+                          value: "red"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_button_2_blink:
+          name: Button 2 initial LED blinking
+          description: Blink button 2 hardware LED while awaiting user selection.
+          default: false
+          selector:
+            boolean: {}
+
+        input_button_2_action:
+          name: Button 2 single press action
+          description: Actions to execute when button 2 is pressed once.
+          default: []
+          selector:
+            action: {}
+
+        input_button_2_action_double:
+          name: Button 2 double press action (optional)
+          description: Actions to execute when button 2 is double pressed. If left empty, a double press falls back to the single press action.
+          default: []
+          selector:
+            action: {}
+
+        input_button_2_dismiss_after_action:
+          name: Dismiss overlay after button 2 action
+          description: Close the overlay immediately after button 2 actions finish executing (in persistent mode, turning this off keeps the overlay open).
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Button 3 (bottom left) --------------#
+    section_button_3:
+      name: Button 3 (bottom left)
+      icon: mdi:numeric-3-box-outline
+      description: Configuration for button 3 (bottom left).
+      collapsed: true
+      input:
+        input_button_3_enable:
+          name: Enable button 3
+          description: Enable or disable button 3 in this overlay. When disabled, button 3 remains available for normal room lighting.
+          default: true
+          selector:
+            boolean: {}
+
+        input_button_3_title:
+          name: Button 3 title
+          description: Descriptive title for button 3 (saved to helper if configured and dispatched in events).
+          default: "Button 3"
+          selector:
+            text: {}
+
+        input_button_3_role:
+          name: Button 3 role
+          description: Functional role for button 3. Choose action to execute actions or dismiss to close the overlay immediately.
+          default: action
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Execute configured actions"
+                  value: action
+                - label: "Dismiss overlay"
+                  value: dismiss
+
+        input_button_3_color:
+          name: Button 3 LED color
+          description: Indicator color for button 3 while the overlay is active.
+          default:
+            active_choice: Preset
+            Preset: "cyan"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Red"
+                          value: "red"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_button_3_blink:
+          name: Button 3 initial LED blinking
+          description: Blink button 3 hardware LED while awaiting user selection.
+          default: false
+          selector:
+            boolean: {}
+
+        input_button_3_action:
+          name: Button 3 single press action
+          description: Actions to execute when button 3 is pressed once.
+          default: []
+          selector:
+            action: {}
+
+        input_button_3_action_double:
+          name: Button 3 double press action (optional)
+          description: Actions to execute when button 3 is double pressed. If left empty, a double press falls back to the single press action.
+          default: []
+          selector:
+            action: {}
+
+        input_button_3_dismiss_after_action:
+          name: Dismiss overlay after button 3 action
+          description: Close the overlay immediately after button 3 actions finish executing (in persistent mode, turning this off keeps the overlay open).
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Button 4 (bottom right) --------------#
+    section_button_4:
+      name: Button 4 (bottom right)
+      icon: mdi:numeric-4-box-outline
+      description: Configuration for button 4 (bottom right).
+      collapsed: true
+      input:
+        input_button_4_enable:
+          name: Enable button 4
+          description: Enable or disable button 4 in this overlay. When disabled, button 4 remains available for normal room lighting.
+          default: true
+          selector:
+            boolean: {}
+
+        input_button_4_title:
+          name: Button 4 title
+          description: Descriptive title for button 4 (saved to helper if configured and dispatched in events).
+          default: "Button 4"
+          selector:
+            text: {}
+
+        input_button_4_role:
+          name: Button 4 role
+          description: Functional role for button 4. Choose action to execute actions or dismiss to close the overlay immediately.
+          default: action
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Execute configured actions"
+                  value: action
+                - label: "Dismiss overlay"
+                  value: dismiss
+
+        input_button_4_color:
+          name: Button 4 LED color
+          description: Indicator color for button 4 while the overlay is active.
+          default:
+            active_choice: Preset
+            Preset: "magenta"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Red"
+                          value: "red"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_button_4_blink:
+          name: Button 4 initial LED blinking
+          description: Blink button 4 hardware LED while awaiting user selection.
+          default: false
+          selector:
+            boolean: {}
+
+        input_button_4_action:
+          name: Button 4 single press action
+          description: Actions to execute when button 4 is pressed once.
+          default: []
+          selector:
+            action: {}
+
+        input_button_4_action_double:
+          name: Button 4 double press action (optional)
+          description: Actions to execute when button 4 is double pressed. If left empty, a double press falls back to the single press action.
+          default: []
+          selector:
+            action: {}
+
+        input_button_4_dismiss_after_action:
+          name: Dismiss overlay after button 4 action
+          description: Close the overlay immediately after button 4 actions finish executing (in persistent mode, turning this off keeps the overlay open).
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Advanced --------------#
+    section_advanced:
+      name: Advanced
+      icon: mdi:cog-outline
+      description: Advanced overlay configuration and registry options.
+      collapsed: true
+      input:
+
+        input_overlay_type:
+          name: Overlay type identifier
+          description: "Unique identifier for this overlay type (default: generic_overlay). Used to match overlay activation events and active overlays registry."
+          default: "generic_overlay"
+          selector:
+            text: {}
+
+    #--- Section: Debugging --------------#
+    section_debugging:
+      name: Debugging
+      icon: mdi:bug-outline
+      description: Options for troubleshooting and debug logging in Home Assistant.
+      collapsed: true
+      input:
+        input_debug_enable:
+          name: Enable debugging
+          description: Write detailed diagnostic logs to the Home Assistant system log.
+          default: false
+          selector:
+            boolean: {}
+
+#-----------------------------------------------------------#
+#      Automation Execution & Mode
+#-----------------------------------------------------------#
+mode: parallel
+max: 10
+max_exceeded: silent
+
+trace:
+  stored_traces: 20
+
+#-----------------------------------------------------------#
+#      Trigger Variables
+#-----------------------------------------------------------#
+trigger_variables:
+  config_zwave_devices: !input input_zwave_devices
+  config_overlay_brightness: !input input_overlay_brightness
+  config_event_trigger_enable: !input input_event_trigger_enable
+  config_custom_triggers_enable: !input input_custom_triggers_enable
+  config_custom_conditions_enable: !input input_custom_conditions_enable
+  config_bypass_conditions_for_event: !input input_bypass_conditions_for_event
+  config_interaction_mode: !input input_interaction_mode
+  config_dismiss_timeout_enable: !input input_dismiss_timeout_enable
+  config_dismiss_timeout: !input input_dismiss_timeout
+  config_dismiss_manual_enable: !input input_dismiss_manual_enable
+  config_dismiss_gestures: !input input_dismiss_gestures
+  config_dismiss_buttons: !input input_dismiss_buttons
+  config_visual_feedback: !input input_visual_feedback
+  config_feedback_color: !input input_feedback_color
+  config_feedback_duration_seconds: !input input_feedback_duration_seconds
+  config_unassigned_button_action: !input input_unassigned_button_action
+  config_button_1_enable: !input input_button_1_enable
+  config_button_1_title: !input input_button_1_title
+  config_button_1_role: !input input_button_1_role
+  config_button_1_color: !input input_button_1_color
+  config_button_1_blink: !input input_button_1_blink
+  config_button_1_dismiss_after_action: !input input_button_1_dismiss_after_action
+  config_button_2_enable: !input input_button_2_enable
+  config_button_2_title: !input input_button_2_title
+  config_button_2_role: !input input_button_2_role
+  config_button_2_color: !input input_button_2_color
+  config_button_2_blink: !input input_button_2_blink
+  config_button_2_dismiss_after_action: !input input_button_2_dismiss_after_action
+  config_button_3_enable: !input input_button_3_enable
+  config_button_3_title: !input input_button_3_title
+  config_button_3_role: !input input_button_3_role
+  config_button_3_color: !input input_button_3_color
+  config_button_3_blink: !input input_button_3_blink
+  config_button_3_dismiss_after_action: !input input_button_3_dismiss_after_action
+  config_button_4_enable: !input input_button_4_enable
+  config_button_4_title: !input input_button_4_title
+  config_button_4_role: !input input_button_4_role
+  config_button_4_color: !input input_button_4_color
+  config_button_4_blink: !input input_button_4_blink
+  config_button_4_dismiss_after_action: !input input_button_4_dismiss_after_action
+  config_external_dismiss_entity: !input input_external_dismiss_entity
+  config_external_dismiss_to_state: !input input_external_dismiss_to_state
+  config_active_selection_helper: !input input_active_selection_helper
+  config_overlay_type: !input input_overlay_type
+  config_debug_enable: !input input_debug_enable
+
+#-----------------------------------------------------------#
+#      Triggers
+#-----------------------------------------------------------#
+triggers:
+  - alias: "Event: Overlay activate event received"
+    trigger: event
+    event_type: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: !input input_overlay_type
+    id: trigger_overlay_activate
+  - triggers: !input input_custom_triggers
+
+#-----------------------------------------------------------#
+#      Variables
+#-----------------------------------------------------------#
+variables:
+  is_system_lifecycle_trigger: >-
+    {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  target_device_id: >-
+    {% if trigger is defined and trigger is not none and trigger.platform == 'event' and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
+      {{ trigger.event.data.device_id }}
+    {% elif trigger is defined and trigger is not none and trigger.device_id is defined and trigger.device_id != '' and (config_zwave_devices is not defined or config_zwave_devices | count == 0 or trigger.device_id in config_zwave_devices) %}
+      {{ trigger.device_id }}
+    {% elif config_zwave_devices is defined and config_zwave_devices is iterable and config_zwave_devices | count > 0 %}
+      {{ config_zwave_devices | first }}
+    {% else %}
+      ""
+    {% endif %}
+  enabled_button_ids: >-
+    {% set buttons = [] %}
+    {% if config_button_1_enable %}{% set buttons = buttons + ['1'] %}{% endif %}
+    {% if config_button_2_enable %}{% set buttons = buttons + ['2'] %}{% endif %}
+    {% if config_button_3_enable %}{% set buttons = buttons + ['3'] %}{% endif %}
+    {% if config_button_4_enable %}{% set buttons = buttons + ['4'] %}{% endif %}
+    {{ buttons }}
+  active_overlay_buttons: "{{ enabled_button_ids }}"
+
+#-----------------------------------------------------------#
+#      Conditions
+#-----------------------------------------------------------#
+conditions:
+  - alias: "Logic: Accept system recovery triggers or verify device availability"
+    or:
+      - alias: "Verify: Triggered by system lifecycle for state cleanup and recovery"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+      - alias: "Verify: Target device is ready and not locked by another overlay"
+        and:
+          - alias: "Verify: Target device ID is valid and not already locked"
+            condition: template
+            value_template: >-
+              {% if target_device_id == '' %}
+                {{ false }}
+              {% else %}
+                {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
+                {{ target_device_id not in active_overlays }}
+              {% endif %}
+          - alias: "Verify: At least one button is enabled"
+            condition: template
+            value_template: "{{ enabled_button_ids | count > 0 }}"
+          - alias: "Verify: Trigger source is enabled and target device matches"
+            condition: template
+            value_template: >-
+              {% if trigger.id == 'trigger_overlay_activate' %}
+                {% set configured_devices = config_zwave_devices | default([], true) %}
+                {% set is_device_matching = (configured_devices | count == 0 or target_device_id in configured_devices or device_id(target_device_id) in configured_devices) %}
+                {{ config_event_trigger_enable and is_device_matching }}
+              {% else %}
+                {{ config_custom_triggers_enable }}
+              {% endif %}
+          - alias: "Verify: Prerequisite conditions are met if required"
+            or:
+              - alias: "Verify: Event trigger bypasses prerequisite conditions"
+                condition: template
+                value_template: "{{ trigger.id == 'trigger_overlay_activate' and config_bypass_conditions_for_event }}"
+              - alias: "Verify: Custom prerequisite conditions are disabled"
+                condition: template
+                value_template: "{{ not config_custom_conditions_enable }}"
+              - alias: "Verify: Custom prerequisite conditions are satisfied"
+                and: !input input_custom_conditions
+
+#-----------------------------------------------------------#
+#      Actions
+#-----------------------------------------------------------#
+actions:
+  #--- System Recovery Branch ---#
+  - alias: "Logic: System lifecycle cleanup and lock recovery"
+    if:
+      - alias: "Verify: Triggered by system lifecycle event"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+    then:
+      - alias: "Log: Configure debug logging level on lifecycle event"
+        action: logger.set_level
+        enabled: !input input_debug_enable
+        data: "{{ {'logic_group_matrix_overlay_generic.' ~ (this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default'): 'debug'} }}"
+      - alias: "Repeat: Release any active overlay on configured controllers"
+        repeat:
+          for_each: >-
+            {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
+          sequence:
+            - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
+              action: logic_group_matrix.deactivate_overlay
+              continue_on_error: true
+              data:
+                device_id: "{{ repeat.item }}"
+                restore_status_leds: true
+                fire_event: false
+      - alias: "Stop: Complete system lifecycle recovery"
+        stop: "System lifecycle recovery completed"
+
+  #--- Action Variables ---#
+  - alias: "Variables: Resolve overlay parameters and button configurations"
+    variables:
+      debug_logger: "logic_group_matrix_overlay_generic.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
+      resolved_button_colors: >-
+        {% set resolved = namespace(colors={}) %}
+        {% set button_color_configs = {
+          '1': config_button_1_color if config_button_1_enable else 'off',
+          '2': config_button_2_color if config_button_2_enable else 'off',
+          '3': config_button_3_color if config_button_3_enable else 'off',
+          '4': config_button_4_color if config_button_4_enable else 'off'
+        } %}
+        {% for button_index, color_configuration in button_color_configs.items() %}
+          {% if color_configuration == 'off' %}
+            {% set resolved.colors = dict(resolved.colors, **{button_index: 'off'}) %}
+          {% elif color_configuration is mapping and color_configuration.active_choice is defined %}
+            {% if color_configuration.active_choice == 'Preset' %}
+              {% set resolved.colors = dict(resolved.colors, **{button_index: color_configuration.Preset | default('white')}) %}
+            {% elif color_configuration.active_choice == 'RGB' %}
+              {% set resolved.colors = dict(resolved.colors, **{button_index: color_configuration.RGB | default([255, 255, 255])}) %}
+            {% else %}
+              {% set resolved.colors = dict(resolved.colors, **{button_index: 'white'}) %}
+            {% endif %}
+          {% elif color_configuration is iterable and color_configuration is not string and color_configuration | count == 3 %}
+            {% set resolved.colors = dict(resolved.colors, **{button_index: color_configuration}) %}
+          {% else %}
+            {% set resolved.colors = dict(resolved.colors, **{button_index: color_configuration | default('white')}) %}
+          {% endif %}
+        {% endfor %}
+        {{ resolved.colors }}
+      resolved_button_blinks:
+        "1": "{{ config_button_1_blink if config_button_1_enable else false }}"
+        "2": "{{ config_button_2_blink if config_button_2_enable else false }}"
+        "3": "{{ config_button_3_blink if config_button_3_enable else false }}"
+        "4": "{{ config_button_4_blink if config_button_4_enable else false }}"
+      button_titles:
+        "1": "{{ config_button_1_title }}"
+        "2": "{{ config_button_2_title }}"
+        "3": "{{ config_button_3_title }}"
+        "4": "{{ config_button_4_title }}"
+      button_roles:
+        "1": "{{ config_button_1_role }}"
+        "2": "{{ config_button_2_role }}"
+        "3": "{{ config_button_3_role }}"
+        "4": "{{ config_button_4_role }}"
+      button_dismiss_flags:
+        "1": "{{ config_button_1_dismiss_after_action }}"
+        "2": "{{ config_button_2_dismiss_after_action }}"
+        "3": "{{ config_button_3_dismiss_after_action }}"
+        "4": "{{ config_button_4_dismiss_after_action }}"
+      initial_button_configuration: >-
+        {% set config_map = namespace(data={}) %}
+        {% for button_key in enabled_button_ids %}
+          {% set button_color_value = resolved_button_colors[button_key] %}
+          {% set is_button_blink_enabled = resolved_button_blinks[button_key] | bool(false) %}
+          {% set setting = {'color': button_color_value, 'blink': true} if (is_button_blink_enabled and button_color_value != 'off') else button_color_value %}
+          {% set config_map.data = dict(config_map.data, **{button_key: setting}) %}
+        {% endfor %}
+        {{ config_map.data }}
+
+  #--- Startup: Diagnostic Logging ---#
+  - alias: "Log: Configure debug logging level"
+    action: logger.set_level
+    enabled: !input input_debug_enable
+    data: "{{ {debug_logger: 'debug'} }}"
+
+  - alias: "Log: Overlay session starting on target device"
+    action: system_log.write
+    enabled: !input input_debug_enable
+    data:
+      level: debug
+      logger: "{{ debug_logger }}"
+      message: "[Trigger] Starting generic overlay '{{ config_overlay_type }}' on device {{ target_device_id }} with active buttons {{ active_overlay_buttons }}"
+
+  #--- Phase 1: Atomically Activate Overlay Lock & Illuminate LEDs ---#
+  - alias: "Overlay: Activate lock and illuminate generic overlay LEDs"
+    action: logic_group_matrix.activate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      overlay_type: "{{ config_overlay_type }}"
+      active_buttons: "{{ active_overlay_buttons }}"
+      brightness: "{{ config_overlay_brightness }}"
+      leds: "{{ initial_button_configuration }}"
+      failsafe_timeout: "{{ (config_dismiss_timeout | int(30) + 30) if config_dismiss_timeout_enable else 300 }}"
+      fire_event: false
+
+  #--- Phase 3: Interaction Loop ---#
+  - alias: "Repeat: Maintain overlay session until user selection, dismissal, or timeout"
+    repeat:
+      count: 100
+      sequence:
+        - alias: "Wait: Await button press, dismissal gesture, cancellation, or timeout"
+          wait_for_trigger:
+            - alias: "Event: Z-Wave single button press (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 0
+              id: trigger_button_pressed
+            - alias: "Event: Z-Wave single button press (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyPressed
+              id: trigger_button_pressed
+            - alias: "Event: Z-Wave button double press (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 3
+              id: trigger_button_double_pressed
+            - alias: "Event: Z-Wave button double press (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyPressed2x
+              id: trigger_button_double_pressed
+            - alias: "Event: Z-Wave button hold (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 2
+              id: trigger_button_held
+            - alias: "Event: Z-Wave button hold (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyHeldDown
+              id: trigger_button_held
+            - alias: "Event: Overlay deactivate event received"
+              trigger: event
+              event_type: logic_group_matrix_overlay
+              event_data:
+                action: deactivate
+                device_id: "{{ target_device_id }}"
+              id: trigger_overlay_cancelled
+            - alias: "Template: External dismiss entity reached target state"
+              trigger: template
+              value_template: >-
+                {% set dismiss_entity = config_external_dismiss_entity | default('', true) %}
+                {% set target_state = config_external_dismiss_to_state | default('off', true) %}
+                {{ dismiss_entity != '' and is_state(dismiss_entity, target_state) }}
+              id: trigger_external_dismiss
+          timeout:
+            seconds: "{{ config_dismiss_timeout if config_dismiss_timeout_enable else 86400 }}"
+          continue_on_timeout: true
+
+        #--- Phase 3.1: Evaluate Timeout or External Cancellation ---#
+        - alias: "Logic: Evaluate wait outcome and process interaction"
+          choose:
+            # -----------------------------------------------------------------
+            # TIMEOUT OR EXTERNAL CANCEL
+            # -----------------------------------------------------------------
+            - alias: "Selection timed out or externally cancelled"
+              conditions:
+                - alias: "Verify: Wait timed out or cancelled externally"
+                  condition: template
+                  value_template: >-
+                    {{ not wait.completed or wait.trigger.id in ['trigger_overlay_cancelled', 'trigger_external_dismiss'] }}
+              sequence:
+                - alias: "Log: Log selection timeout or external cancellation"
+                  action: system_log.write
+                  enabled: !input input_debug_enable
+                  data:
+                    level: debug
+                    logger: "{{ debug_logger }}"
+                    message: "[Bypass: Timeout/Cancel] Overlay ended without user selection on device {{ target_device_id }} (reason: {{ 'timeout' if not wait.completed else wait.trigger.id }})"
+
+                - alias: "Action: Execute configured on-dismiss action"
+                  sequence: !input input_on_dismiss_action
+
+                - alias: "Overlay: Deactivate lock and restore status LEDs"
+                  action: logic_group_matrix.deactivate_overlay
+                  continue_on_error: true
+                  data:
+                    device_id: "{{ target_device_id }}"
+                    restore_status_leds: true
+                    event_action: "{{ 'timeout' if not wait.completed else 'deactivate' }}"
+                    fire_event: true
+
+                - alias: "Stop: Conclude automation session after timeout or cancellation"
+                  stop: "Overlay session ended due to timeout or cancellation"
+
+            # -----------------------------------------------------------------
+            # MANUAL DISMISS GESTURE
+            # -----------------------------------------------------------------
+            - alias: "Manual dismiss gesture received"
+              conditions:
+                - alias: "Verify: Manual dismiss enabled and gesture matched on allowed button"
+                  condition: template
+                  value_template: >-
+                    {% if not config_dismiss_manual_enable or wait.trigger is none %}
+                      false
+                    {% else %}
+                      {% set clicked_button_key = ((wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0)) | string %}
+                      {% set is_button_allowed = (config_dismiss_buttons | count == 0) or (clicked_button_key in (config_dismiss_buttons | map('string') | list)) %}
+                      {% set is_hold_match = (wait.trigger.id == 'trigger_button_held' and config_dismiss_gestures in ['hold', 'both']) %}
+                      {% set is_double_match = (wait.trigger.id == 'trigger_button_double_pressed' and config_dismiss_gestures in ['double_press', 'both']) %}
+                      {{ is_button_allowed and (is_hold_match or is_double_match) }}
+                    {% endif %}
+              sequence:
+                - alias: "Log: Log manual dismiss"
+                  action: system_log.write
+                  enabled: !input input_debug_enable
+                  data:
+                    level: debug
+                    logger: "{{ debug_logger }}"
+                    message: "[Action: Manual dismiss] Generic overlay dismissed immediately on device {{ target_device_id }}"
+
+                - alias: "Action: Execute configured on-dismiss action"
+                  sequence: !input input_on_dismiss_action
+
+                - alias: "Overlay: Deactivate lock and restore status LEDs"
+                  action: logic_group_matrix.deactivate_overlay
+                  continue_on_error: true
+                  data:
+                    device_id: "{{ target_device_id }}"
+                    restore_status_leds: true
+                    event_action: deactivate
+                    fire_event: true
+
+                - alias: "Stop: Terminate overlay session on manual dismiss"
+                  stop: "Overlay session dismissed manually"
+
+            # -----------------------------------------------------------------
+            # BUTTON PRESSED
+            # -----------------------------------------------------------------
+            - alias: "Button pressed"
+              conditions:
+                - alias: "Verify: Button event received from target device"
+                  condition: template
+                  value_template: "{{ wait.completed and wait.trigger.id in ['trigger_button_pressed', 'trigger_button_double_pressed'] }}"
+              sequence:
+                - alias: "Variables: Resolve pressed button number and press value"
+                  variables:
+                    pressed_button_number: >-
+                      {% set raw_property = wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0) %}
+                      {{ raw_property | int(0) }}
+                    pressed_value: "{{ wait.trigger.event.data.value | default('') }}"
+                    is_double_press: "{{ pressed_value in ['KeyPressed2x', 3, '3'] }}"
+                    is_button_enabled: "{{ (pressed_button_number | string) in enabled_button_ids }}"
+                    button_role: "{{ button_roles.get(pressed_button_number | string, 'action') }}"
+                    button_title: "{{ button_titles.get(pressed_button_number | string, 'Unknown') }}"
+                    button_color: "{{ resolved_button_colors.get(pressed_button_number | string, 'white') }}"
+                    button_dismiss_flag: "{{ button_dismiss_flags.get(pressed_button_number | string, true) }}"
+
+                - alias: "Log: Log button press details"
+                  action: system_log.write
+                  enabled: !input input_debug_enable
+                  data:
+                    level: debug
+                    logger: "{{ debug_logger }}"
+                    message: "[Context] Device: {{ target_device_id }} | Button: {{ pressed_button_number }} | Double: {{ is_double_press }} | Enabled: {{ is_button_enabled }} | Role: {{ button_role }}"
+
+                # Case A: Unassigned button pressed
+                - alias: "Logic: Handle press on unassigned button"
+                  if:
+                    - alias: "Verify: Button is not enabled in this overlay"
+                      condition: template
+                      value_template: "{{ not (is_button_enabled | bool(false)) }}"
+                  then:
+                    - alias: "Logic: Check unassigned button policy"
+                      if:
+                        - alias: "Verify: Unassigned button policy is dismiss"
+                          condition: template
+                          value_template: "{{ config_unassigned_button_action == 'dismiss' }}"
+                      then:
+                        - alias: "Action: Execute configured on-dismiss action"
+                          sequence: !input input_on_dismiss_action
+                        - alias: "Overlay: Deactivate lock and restore status LEDs"
+                          action: logic_group_matrix.deactivate_overlay
+                          continue_on_error: true
+                          data:
+                            device_id: "{{ target_device_id }}"
+                            restore_status_leds: true
+                            event_action: deactivate
+                            fire_event: true
+                        - alias: "Stop: Conclude session after unassigned button dismissal"
+                          stop: "Overlay dismissed by unassigned button press"
+
+                # Case B: Enabled button with role 'dismiss'
+                - alias: "Logic: Handle button with role dismiss"
+                  if:
+                    - alias: "Verify: Button is enabled and role is dismiss"
+                      condition: template
+                      value_template: "{{ (is_button_enabled | bool(false)) and button_role == 'dismiss' }}"
+                  then:
+                    - alias: "Action: Execute configured on-dismiss action"
+                      sequence: !input input_on_dismiss_action
+                    - alias: "Overlay: Deactivate lock and restore status LEDs"
+                      action: logic_group_matrix.deactivate_overlay
+                      continue_on_error: true
+                      data:
+                        device_id: "{{ target_device_id }}"
+                        restore_status_leds: true
+                        event_action: deactivate
+                        fire_event: true
+                    - alias: "Stop: Conclude session after explicit dismiss button press"
+                      stop: "Overlay dismissed by designated dismiss button press"
+
+                # Case C: Enabled button with role 'action'
+                - alias: "Logic: Handle button with role action"
+                  if:
+                    - alias: "Verify: Button is enabled and role is action"
+                      condition: template
+                      value_template: "{{ (is_button_enabled | bool(false)) and button_role == 'action' }}"
+                  then:
+                    # 1. Dispatch buffering event on event bus
+                    - alias: "Event: Dispatch buffering lifecycle event"
+                      event: logic_group_matrix_overlay
+                      event_data:
+                        action: buffering
+                        device_id: "{{ target_device_id }}"
+                        overlay_type: "{{ config_overlay_type }}"
+                        active_buttons: "{{ active_overlay_buttons }}"
+                        button: "{{ pressed_button_number }}"
+                        title: "{{ button_title }}"
+
+                    # 2 & 3. Run visual feedback and configured button action in parallel
+                    - alias: "Parallel: Provide visual feedback and execute configured button action"
+                      parallel:
+                        - alias: "LED: Provide visual confirmation on pressed button"
+                          choose:
+                            # Feedback: Blink selected button LED
+                            - alias: "Visual feedback: Blink"
+                              conditions:
+                                - alias: "Verify: Feedback style is blink"
+                                  condition: template
+                                  value_template: "{{ config_visual_feedback == 'blink' }}"
+                              sequence:
+                                - alias: "Overlay: Blink selected button LED"
+                                  action: logic_group_matrix.update_overlay
+                                  continue_on_error: true
+                                  data:
+                                    device_id: "{{ target_device_id }}"
+                                    brightness: "{{ config_overlay_brightness }}"
+                                    leds: >-
+                                      {% set feedback_map = namespace(data={}) %}
+                                      {% for button_key in enabled_button_ids %}
+                                        {% set setting = {'color': button_color, 'blink': true} if (button_key == (pressed_button_number | string)) else 'off' %}
+                                        {% set feedback_map.data = dict(feedback_map.data, **{button_key: setting}) %}
+                                      {% endfor %}
+                                      {{ feedback_map.data }}
+                                - alias: "Wait: Pause for feedback duration"
+                                  delay:
+                                    seconds: "{{ config_feedback_duration_seconds }}"
+
+                            # Feedback: Solid confirmation color
+                            - alias: "Visual feedback: Solid color"
+                              conditions:
+                                - alias: "Verify: Feedback style is solid color"
+                                  condition: template
+                                  value_template: "{{ config_visual_feedback == 'solid' }}"
+                              sequence:
+                                - alias: "Overlay: Display solid confirmation color"
+                                  action: logic_group_matrix.update_overlay
+                                  continue_on_error: true
+                                  data:
+                                    device_id: "{{ target_device_id }}"
+                                    brightness: "{{ config_overlay_brightness }}"
+                                    leds: >-
+                                      {% set feedback_map = namespace(data={}) %}
+                                      {% for button_key in enabled_button_ids %}
+                                        {% set setting = config_feedback_color if (button_key == (pressed_button_number | string)) else 'off' %}
+                                        {% set feedback_map.data = dict(feedback_map.data, **{button_key: setting}) %}
+                                      {% endfor %}
+                                      {{ feedback_map.data }}
+                                - alias: "Wait: Pause for feedback duration"
+                                  delay:
+                                    seconds: "{{ config_feedback_duration_seconds }}"
+                          default: []
+
+                        - alias: "Action: Execute configured button action"
+                          choose:
+                            # Button 1
+                            - alias: "Button 1 action execution"
+                              conditions:
+                                - alias: "Verify: Button 1 chosen"
+                                  condition: template
+                                  value_template: "{{ pressed_button_number == 1 }}"
+                              sequence:
+                                - alias: "Logic: Execute button 1 single or double press action"
+                                  choose:
+                                    - alias: "Execute double press action"
+                                      conditions:
+                                        - alias: "Verify: Double press received"
+                                          condition: template
+                                          value_template: "{{ is_double_press }}"
+                                      sequence: !input input_button_1_action_double
+                                  default: !input input_button_1_action
+
+                            # Button 2
+                            - alias: "Button 2 action execution"
+                              conditions:
+                                - alias: "Verify: Button 2 chosen"
+                                  condition: template
+                                  value_template: "{{ pressed_button_number == 2 }}"
+                              sequence:
+                                - alias: "Logic: Execute button 2 single or double press action"
+                                  choose:
+                                    - alias: "Execute double press action"
+                                      conditions:
+                                        - alias: "Verify: Double press received"
+                                          condition: template
+                                          value_template: "{{ is_double_press }}"
+                                      sequence: !input input_button_2_action_double
+                                  default: !input input_button_2_action
+
+                            # Button 3
+                            - alias: "Button 3 action execution"
+                              conditions:
+                                - alias: "Verify: Button 3 chosen"
+                                  condition: template
+                                  value_template: "{{ pressed_button_number == 3 }}"
+                              sequence:
+                                - alias: "Logic: Execute button 3 single or double press action"
+                                  choose:
+                                    - alias: "Execute double press action"
+                                      conditions:
+                                        - alias: "Verify: Double press received"
+                                          condition: template
+                                          value_template: "{{ is_double_press }}"
+                                      sequence: !input input_button_3_action_double
+                                  default: !input input_button_3_action
+
+                            # Button 4
+                            - alias: "Button 4 action execution"
+                              conditions:
+                                - alias: "Verify: Button 4 chosen"
+                                  condition: template
+                                  value_template: "{{ pressed_button_number == 4 }}"
+                              sequence:
+                                - alias: "Logic: Execute button 4 single or double press action"
+                                  choose:
+                                    - alias: "Execute double press action"
+                                      conditions:
+                                        - alias: "Verify: Double press received"
+                                          condition: template
+                                          value_template: "{{ is_double_press }}"
+                                      sequence: !input input_button_4_action_double
+                                  default: !input input_button_4_action
+                          default: []
+
+                    # 4. Update active selection helper if configured
+                    - alias: "Helper: Set active selection title in helper"
+                      if:
+                        - alias: "Verify: Active selection helper is configured"
+                          condition: template
+                          value_template: "{{ (config_active_selection_helper | default('', true)) != '' }}"
+                      then:
+                        - alias: "Text: Set helper value to button title"
+                          action: input_text.set_value
+                          target:
+                            entity_id: "{{ config_active_selection_helper }}"
+                          data:
+                            value: "{{ button_title }}"
+
+                    # 5. Check whether session should conclude or stay open
+                    - alias: "Logic: Determine whether to conclude session or remain open"
+                      if:
+                        - alias: "Verify: Single-shot mode active or button specifies dismiss"
+                          condition: template
+                          value_template: "{{ config_interaction_mode == 'single_shot' or (button_dismiss_flag | bool(true)) }}"
+                      then:
+                        - alias: "Overlay: Deactivate lock and restore status LEDs"
+                          action: logic_group_matrix.deactivate_overlay
+                          continue_on_error: true
+                          data:
+                            device_id: "{{ target_device_id }}"
+                            restore_status_leds: true
+                            event_action: deactivate
+                            event_data:
+                              button: "{{ pressed_button_number }}"
+                              title: "{{ button_title }}"
+                            fire_event: true
+                        - alias: "Stop: Conclude automation session after action completion"
+                          stop: "Overlay session completed successfully"
+                      else:
+                        # Persistent mode: restore initial overlay LEDs and continue repeat loop
+                        - alias: "Overlay: Re-illuminate wall controller LEDs for next interaction"
+                          action: logic_group_matrix.update_overlay
+                          continue_on_error: true
+                          data:
+                            device_id: "{{ target_device_id }}"
+                            brightness: "{{ config_overlay_brightness }}"
+                            leds: "{{ initial_button_configuration }}"
+
+  #--- Phase 4: Fallback Final Cleanup ---#
+  - alias: "Overlay: Final safety cleanup if loop terminates"
+    action: logic_group_matrix.deactivate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      restore_status_leds: true
+      event_action: deactivate
+      fire_event: true

@@ -1,0 +1,1493 @@
+#-----------------------------------------------------------#
+#      Blueprint - Logic Group Matrix overlay - Peer-to-peer speaker group controller
+#      Author: matjak
+#-----------------------------------------------------------#
+
+blueprint:
+  name: "Logic Group Matrix overlay - Peer-to-peer speaker group controller"
+  author: matjak
+  source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_speaker_group.yaml
+  description: |
+    ## Summary
+    Transient overlay for Logic Group Logic Group Matrix and ZDB5100 wall controllers to control multi-room speaker grouping, master-anchor coordination, and dynamic handoff across peer zones.
+
+    ## Key features
+    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Peer-to-peer multi-room speaker grouping across up to 4 configured speaker zones.
+    - Dynamic master-anchor coordination with real-time LED state updates for master, joined followers, standby, and independent playback.
+    - Supports single-click join/unjoin, double-click queue transfer (`music_assistant.transfer_queue`), and global group-all/ungroup-all gestures.
+    - Single-call atomic overlay activation with session master metadata and instant shadow-cache restoration on exit.
+
+    ## Requirements
+    - Home Assistant 2026.3.0 or newer.
+    - Logic Group Matrix custom integration (`logic_group_matrix`).
+
+    ## Usage notes
+    - Select target Logic Group Matrix devices and assign media player entities to button slots 1 to 4.
+    - Run `logic_group_matrix.configure_device` once on each controller to decouple local outputs and enable Parameter 10.
+    <details>
+    <summary>Event specification: On-demand overlay activation (logic_group_matrix_overlay)</summary>
+
+    ### Inbound activation event structure
+    - `event_type`: `logic_group_matrix_overlay`
+    - `action`: `activate`
+    - `overlay_type`: `speaker_group` (configurable via `input_overlay_type`).
+    - `device_id`: Target wall controller device ID.
+
+    ### Example: Dispatching speaker group overlay activation
+    ```yaml
+    action: homeassistant.fire_event
+    data:
+      event_type: logic_group_matrix_overlay
+      event_data:
+        action: activate
+        overlay_type: speaker_group
+        device_id: "<your_matrix_device_id>"
+    ```
+    </details>
+  domain: automation
+  homeassistant:
+    min_version: "2026.3.0"
+
+  input:
+    #--- Section: Devices --------------#
+    section_devices:
+      name: Devices
+      icon: mdi:remote
+      description: Target Logic Group Matrix wall switches for this overlay.
+      collapsed: false
+      input:
+        input_zwave_devices:
+          name: Target Z-Wave devices
+          description: One or more Logic Group Matrix wall controller devices that display this overlay.
+          default: []
+          selector:
+            device:
+              filter:
+                integration: zwave_js
+                manufacturer: Logic Group
+              multiple: true
+
+    #--- Section: Overlays --------------#
+    section_overlays:
+      name: Overlays
+      icon: mdi:layers-outline
+      description: Overlay registration and LED brightness controls.
+      collapsed: true
+      input:
+
+        input_overlay_brightness:
+          name: Overlay LED brightness (%)
+          description: LED brightness percentage for buttons while the speaker grouping overlay is active.
+          default: 80
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    #--- Section: Dismissal --------------#
+    section_dismiss:
+      name: Dismissal
+      icon: mdi:close-circle-outline
+      description: Automatic timeout and manual gesture dismissal controls.
+      collapsed: true
+      input:
+        input_dismiss_timeout_enable:
+          name: Enable automatic timeout
+          description: Automatically close the overlay after a period of inactivity.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_timeout:
+          name: Inactivity timeout (seconds)
+          description: Number of seconds before the overlay automatically closes if no button is pressed.
+          default: 20
+          selector:
+            number:
+              min: 5
+              max: 300
+              step: 5
+              unit_of_measurement: s
+              mode: slider
+
+        input_dismiss_manual_enable:
+          name: Enable manual dismiss
+          description: Allow closing the overlay manually before the timeout expires.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_gestures:
+          name: Dismiss gesture
+          description: Select which gesture(s) trigger an immediate manual dismissal.
+          default: hold
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Button hold (Press and hold 0.5s)"
+                  value: hold
+                - label: "Double click"
+                  value: double_press
+                - label: "Both button hold and double click"
+                  value: both
+                - label: "Disabled (Timeout only)"
+                  value: disabled
+
+        input_dismiss_buttons:
+          name: Dismiss buttons
+          description: Select which physical buttons can dismiss the overlay (leave empty or select all for any button).
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+    #--- Section: Speaker 1 (Button 1 - Top Left) --------------#
+    section_speaker_1:
+      name: Speaker 1 (top left)
+      icon: mdi:numeric-1-box-outline
+      description: Local anchor speaker assigned to button 1.
+      collapsed: false
+      input:
+        input_button_1_speaker:
+          name: Button 1 speaker
+          description: Media player entity assigned to button 1.
+          selector:
+            entity:
+              filter:
+                domain: media_player
+
+        input_button_1_name:
+          name: Button 1 name
+          description: Descriptive name for button 1 speaker.
+          default: "Speaker 1"
+          selector:
+            text: {}
+
+    #--- Section: Speaker 2 (Button 2 - Top Right) --------------#
+    section_speaker_2:
+      name: Speaker 2 (top right)
+      icon: mdi:numeric-2-box-outline
+      description: Peer speaker assigned to button 2.
+      collapsed: false
+      input:
+        input_button_2_speaker:
+          name: Button 2 speaker
+          description: Media player entity assigned to button 2.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: media_player
+
+        input_button_2_name:
+          name: Button 2 name
+          description: Descriptive name for button 2 speaker.
+          default: "Speaker 2"
+          selector:
+            text: {}
+
+    #--- Section: Speaker 3 (Button 3 - Bottom Left) --------------#
+    section_speaker_3:
+      name: Speaker 3 (bottom left)
+      icon: mdi:numeric-3-box-outline
+      description: Peer speaker assigned to button 3.
+      collapsed: false
+      input:
+        input_button_3_speaker:
+          name: Button 3 speaker
+          description: Media player entity assigned to button 3.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: media_player
+
+        input_button_3_name:
+          name: Button 3 name
+          description: Descriptive name for button 3 speaker.
+          default: "Speaker 3"
+          selector:
+            text: {}
+
+    #--- Section: Speaker 4 (Button 4 - Bottom Right) --------------#
+    section_speaker_4:
+      name: Speaker 4 (bottom right)
+      icon: mdi:numeric-4-box-outline
+      description: Optional peer speaker assigned to button 4.
+      collapsed: false
+      input:
+        input_button_4_speaker:
+          name: Button 4 speaker
+          description: Media player entity assigned to button 4 (optional if button 4 is dedicated to group all).
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: media_player
+
+        input_button_4_name:
+          name: Button 4 name
+          description: Descriptive name for button 4 speaker.
+          default: "Speaker 4"
+          selector:
+            text: {}
+
+    #--- Section: Group All --------------#
+    section_group_all:
+      name: Group all and ungroup all
+      icon: mdi:speaker-multiple
+      description: Global grouping gesture across all configured speakers.
+      collapsed: false
+      input:
+        input_group_all_enable:
+          name: Enable group all gesture
+          description: Allow toggling all configured speakers in/out of the master group with a single gesture.
+          default: true
+          selector:
+            boolean: {}
+
+        input_group_all_trigger:
+          name: Group all trigger gesture
+          description: Select which button and gesture toggles all speakers. Double-click on button 4 allows button 4 to remain an individual speaker on single-click.
+          default: "button_4_double"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Button 4 double click (Recommended)"
+                  value: "button_4_double"
+                - label: "Button 1 double click"
+                  value: "button_1_double"
+                - label: "Button 2 double click"
+                  value: "button_2_double"
+                - label: "Button 3 double click"
+                  value: "button_3_double"
+                - label: "Button 4 single click (Overrides speaker 4)"
+                  value: "button_4_single"
+
+        input_color_group_all:
+          name: Group all button color
+          description: LED color displayed for group all when ungrouped.
+          default:
+            active_choice: Preset
+            Preset: "white"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "White"
+                          value: "white"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+    #--- Section: LED Colors --------------#
+    section_led_colors:
+      name: LED colors
+      icon: mdi:palette-outline
+      description: Global status colors for speaker states across all buttons.
+      collapsed: true
+      input:
+        input_color_master:
+          name: Master speaker color
+          description: LED color for the active master or local anchor coordinator.
+          default:
+            active_choice: Preset
+            Preset: "blue"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Red"
+                          value: "red"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_color_joined:
+          name: Joined follower color
+          description: LED color when a speaker is joined to the active master group.
+          default:
+            active_choice: Preset
+            Preset: "green"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Red"
+                          value: "red"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_color_unjoined:
+          name: Standby and unjoined color
+          description: LED color for configured speakers that are unjoined and available in standby.
+          default:
+            active_choice: Preset
+            Preset: "white"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "White"
+                          value: "white"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "Red"
+                          value: "red"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_independent_media_color:
+          name: Independent media playback color
+          description: LED color for speakers playing their own separate media outside the master group.
+          default:
+            active_choice: Preset
+            Preset: "cyan"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Magenta"
+                          value: "magenta"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Red"
+                          value: "red"
+                        - label: "Blue"
+                          value: "blue"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_independent_media_blink:
+          name: Blink independent media
+          description: Blink the button LED when that room is actively playing independent media.
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Advanced --------------#
+    section_advanced:
+      name: Advanced
+      icon: mdi:cog-outline
+      description: Advanced overlay parameters and hardware timing options.
+      collapsed: true
+      input:
+
+        input_overlay_type:
+          name: Overlay type identifier
+          description: "Unique identifier for this overlay type (default: speaker_group)."
+          default: "speaker_group"
+          selector:
+            text: {}
+
+    #--- Section: Debugging --------------#
+    section_debugging:
+      name: Debugging
+      icon: mdi:bug-outline
+      description: Diagnostic log options for troubleshooting.
+      collapsed: true
+      input:
+        input_debug_enable:
+          name: Enable debugging
+          description: Write detailed diagnostic logs to the Home Assistant system log.
+          default: false
+          selector:
+            boolean: {}
+
+#-----------------------------------------------------------#
+#      Automation Execution & Mode
+#-----------------------------------------------------------#
+mode: parallel
+max: 10
+max_exceeded: silent
+
+trace:
+  stored_traces: 20
+
+#-----------------------------------------------------------#
+#      Trigger Variables
+#-----------------------------------------------------------#
+trigger_variables:
+  config_zwave_devices:          !input input_zwave_devices
+  config_overlay_brightness:     !input input_overlay_brightness
+  config_dismiss_timeout_enable: !input input_dismiss_timeout_enable
+  config_dismiss_timeout:        !input input_dismiss_timeout
+  config_dismiss_manual_enable:  !input input_dismiss_manual_enable
+  config_dismiss_gestures:       !input input_dismiss_gestures
+  config_dismiss_buttons:        !input input_dismiss_buttons
+  config_button_1_speaker:       !input input_button_1_speaker
+  config_button_1_name:          !input input_button_1_name
+  config_button_2_speaker:       !input input_button_2_speaker
+  config_button_2_name:          !input input_button_2_name
+  config_button_3_speaker:       !input input_button_3_speaker
+  config_button_3_name:          !input input_button_3_name
+  config_button_4_speaker:       !input input_button_4_speaker
+  config_button_4_name:          !input input_button_4_name
+  config_group_all_enable:       !input input_group_all_enable
+  config_group_all_trigger:      !input input_group_all_trigger
+  config_color_group_all:        !input input_color_group_all
+  config_color_master:           !input input_color_master
+  config_color_joined:           !input input_color_joined
+  config_color_unjoined:         !input input_color_unjoined
+  config_independent_media_color: !input input_independent_media_color
+  config_independent_media_blink: !input input_independent_media_blink
+  config_overlay_type:           !input input_overlay_type
+  config_debug_enable:           !input input_debug_enable
+
+#-----------------------------------------------------------#
+#      Triggers
+#-----------------------------------------------------------#
+triggers:
+  - alias: "Event: Overlay activate event received"
+    trigger: event
+    event_type: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: !input input_overlay_type
+    id: trigger_overlay_activate
+
+#-----------------------------------------------------------#
+#      Variables
+#-----------------------------------------------------------#
+variables:
+  is_system_lifecycle_trigger: >-
+    {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  debug_logger: "logic_group_matrix_overlay_speaker_group.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
+  target_device_id: >-
+    {% if trigger is defined and trigger is not none and trigger.platform | default('') == 'event' and trigger.event is defined and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
+      {{ trigger.event.data.device_id }}
+    {% elif config_zwave_devices is iterable and config_zwave_devices is not string and config_zwave_devices | count > 0 %}
+      {{ config_zwave_devices | first }}
+    {% elif config_zwave_devices is string %}
+      {{ config_zwave_devices }}
+    {% else %}
+      ""
+    {% endif %}
+  active_overlay_buttons: >-
+    {% set buttons = ['1'] %}
+    {% if config_button_2_speaker != '' %}{% set buttons = buttons + ['2'] %}{% endif %}
+    {% if config_button_3_speaker != '' %}{% set buttons = buttons + ['3'] %}{% endif %}
+    {% if config_button_4_speaker != '' or (config_group_all_enable and config_group_all_trigger in ['button_4_single', 'button_4_double']) %}{% set buttons = buttons + ['4'] %}{% endif %}
+    {{ buttons }}
+  active_speaker_entities: >-
+    {% set button_4_speaker_entity = '' if (config_group_all_enable and config_group_all_trigger == 'button_4_single') else config_button_4_speaker %}
+    {% set speakers = [config_button_1_speaker, config_button_2_speaker, config_button_3_speaker, button_4_speaker_entity] %}
+    {{ speakers | reject('in', ['', 'none', none]) | list }}
+
+#-----------------------------------------------------------#
+#      Conditions
+#-----------------------------------------------------------#
+conditions:
+  - alias: "Verify: Valid lifecycle trigger or activation event for unlocked target device"
+    or:
+      - alias: "Verify: Triggered by system lifecycle event"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+      - alias: "Verify: Valid overlay activate event for unlocked target device"
+        and:
+          - alias: "Verify: Activation event matches overlay type and target device"
+            condition: template
+            value_template: >-
+              {% set configured_devices = config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) %}
+              {{ target_device_id != '' and
+                 trigger.platform | default('') == 'event' and
+                 trigger.event.event_type | default('') == 'logic_group_matrix_overlay' and
+                 trigger.event.data.action | default('') == 'activate' and
+                 trigger.event.data.overlay_type | default('') == config_overlay_type and
+                 (configured_devices | count == 0 or target_device_id in configured_devices or device_id(target_device_id) in configured_devices) }}
+          - alias: "Verify: Target device is not already locked by an active overlay"
+            condition: template
+            value_template: >-
+              {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+              {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
+              {{ target_device_id not in active_overlays }}
+
+#-----------------------------------------------------------#
+#      Actions
+#-----------------------------------------------------------#
+actions:
+  - alias: "Log: Configure debug logging level"
+    action: logger.set_level
+    enabled: !input input_debug_enable
+    data: "{{ {debug_logger: 'debug'} }}"
+
+  #--- System Lifecycle Guard ---#
+  - alias: "System: Handle system startup or automation reload cleanup"
+    if:
+      - alias: "Verify: Trigger is system startup or automation reload"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+    then:
+      - alias: "Repeat: Deactivate any active overlay on configured controllers"
+        repeat:
+          for_each: >-
+            {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
+          sequence:
+            - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
+              action: logic_group_matrix.deactivate_overlay
+              continue_on_error: true
+              data:
+                device_id: "{{ repeat.item }}"
+                restore_status_leds: true
+                fire_event: false
+      - alias: "Stop: Conclude execution after lifecycle cleanup"
+        stop: "System lifecycle trigger handled"
+
+  #--- Phase 1: Resolve Colors and Initial Session Master ---#
+  - alias: "Variables: Pre-resolve native status colors and initial session master"
+    variables:
+      resolved_speaker_colors: >-
+        {% set raw_map = {
+          'master': [config_color_master, 'blue'],
+          'joined': [config_color_joined, 'green'],
+          'group_all': [config_color_group_all, 'white'],
+          'standby': [config_color_unjoined, 'white'],
+          'independent': [config_independent_media_color, 'cyan']
+        } %}
+        {% set color_results = namespace(colors={}) %}
+        {% for role_key, pair in raw_map.items() %}
+          {% set color_input = pair[0] %}
+          {% set fallback_color = pair[1] %}
+          {% if color_input is mapping %}
+            {% set selection_mode = color_input.get('active_choice', 'Preset') %}
+            {% if selection_mode == 'Preset' %}
+              {% set preset_choice = color_input.get('Preset', fallback_color) %}
+              {% set resolved_color_value = 'off' if preset_choice in [false, 'false', 'off'] else preset_choice %}
+            {% elif selection_mode == 'RGB' %}
+              {% set resolved_color_value = color_input.get('RGB', [0, 255, 0]) %}
+            {% else %}
+              {% set resolved_color_value = fallback_color %}
+            {% endif %}
+          {% elif color_input is iterable and color_input is not string %}
+            {% set resolved_color_value = color_input %}
+          {% elif color_input in [false, 'false', 'off'] %}
+            {% set resolved_color_value = 'off' %}
+          {% elif color_input is string and color_input != '' %}
+            {% set resolved_color_value = color_input %}
+          {% else %}
+            {% set resolved_color_value = fallback_color %}
+          {% endif %}
+          {% set color_results.colors = dict(color_results.colors, **{role_key: resolved_color_value}) %}
+        {% endfor %}
+        {{ color_results.colors }}
+      initial_session_master: >-
+        {% set master_resolution = namespace(lead='') %}
+        {% if (state_attr(config_button_1_speaker, 'source') | default('', true)) in ['TV', 'Line-in'] %}
+          {% set master_resolution.lead = config_button_1_speaker %}
+        {% endif %}
+        {% if master_resolution.lead == '' %}
+          {% for speaker_entity in active_speaker_entities %}
+            {% if (state_attr(speaker_entity, 'source') | default('', true)) in ['TV', 'Line-in'] and master_resolution.lead == '' %}
+              {% set master_resolution.lead = speaker_entity %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {% if master_resolution.lead == '' %}
+          {% for speaker_entity in active_speaker_entities %}
+            {% set group_member_entities = state_attr(speaker_entity, 'group_members') | default([], true) %}
+            {% if group_member_entities | count > 1 and master_resolution.lead == '' %}
+              {% set master_resolution.lead = group_member_entities[0] if group_member_entities[0] in active_speaker_entities else speaker_entity %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {% if master_resolution.lead == '' %}
+          {% set playing_speaker_entities = active_speaker_entities | select('is_state', 'playing') | list %}
+          {% if config_button_1_speaker in playing_speaker_entities %}
+            {% set master_resolution.lead = config_button_1_speaker %}
+          {% elif playing_speaker_entities | count > 0 %}
+            {% set master_resolution.lead = playing_speaker_entities | first %}
+          {% endif %}
+        {% endif %}
+        {% if master_resolution.lead == '' %}
+          {% set master_resolution.lead = config_button_1_speaker %}
+        {% endif %}
+        {{ master_resolution.lead }}
+
+  - alias: "Log: Log speaker group overlay activation"
+    action: system_log.write
+    enabled: !input input_debug_enable
+    data:
+      level: debug
+      logger: "{{ debug_logger }}"
+      message: "[Trigger] Activating speaker group overlay on device {{ target_device_id }} | Initial master: {{ initial_session_master }}"
+
+  - alias: "Overlay: Atomically activate lock, session master, and initial speaker LEDs"
+    action: logic_group_matrix.activate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      overlay_type: "{{ config_overlay_type }}"
+      active_buttons: "{{ active_overlay_buttons }}"
+      brightness: "{{ config_overlay_brightness }}"
+      failsafe_timeout: "{{ (config_dismiss_timeout | int(30) + 30) if config_dismiss_timeout_enable else 300 }}"
+      fire_event: false
+      metadata:
+        session_master: "{{ initial_session_master }}"
+      leds: >-
+        {% set color_master = resolved_speaker_colors['master'] %}
+        {% set color_joined = resolved_speaker_colors['joined'] %}
+        {% set color_group_all = resolved_speaker_colors['group_all'] %}
+        {% set color_standby = resolved_speaker_colors['standby'] %}
+        {% set color_independent = resolved_speaker_colors['independent'] %}
+        {% set current_master_entity = initial_session_master %}
+        {% set master_group_members = state_attr(current_master_entity, 'group_members') | default([], true) %}
+        {% set button_configurations = namespace(data={}) %}
+        {% for button_number, target_speaker_entity in [('1', config_button_1_speaker), ('2', config_button_2_speaker), ('3', config_button_3_speaker), ('4', config_button_4_speaker)] %}
+          {% if button_number in active_overlay_buttons %}
+            {% set is_button_4_dedicated_group_all = (button_number == '4' and (config_group_all_enable and (config_group_all_trigger == 'button_4_single' or target_speaker_entity == ''))) %}
+            {% if is_button_4_dedicated_group_all %}
+              {% set follower_speaker_entities = active_speaker_entities | reject('eq', current_master_entity) | list %}
+              {% set are_all_followers_joined = (follower_speaker_entities | count > 0) and (follower_speaker_entities | reject('in', master_group_members) | list | count == 0) %}
+              {% set button_setting = color_joined if are_all_followers_joined else color_group_all %}
+            {% elif target_speaker_entity != '' %}
+              {% set is_master_speaker = (target_speaker_entity == current_master_entity) %}
+              {% set is_joined_follower = (target_speaker_entity in master_group_members and not is_master_speaker) %}
+              {% set is_independent_playback = (states(target_speaker_entity) == 'playing' and not is_master_speaker and not is_joined_follower) %}
+              {% if is_master_speaker %}
+                {% set button_setting = color_master %}
+              {% elif is_joined_follower %}
+                {% set button_setting = color_joined %}
+              {% elif is_independent_playback %}
+                {% set button_setting = {'color': color_independent, 'blink': true} if config_independent_media_blink else color_independent %}
+              {% elif states(target_speaker_entity) == 'paused' %}
+                {% set button_setting = color_standby %}
+              {% else %}
+                {% set button_setting = color_standby %}
+              {% endif %}
+            {% else %}
+              {% set button_setting = 'off' %}
+            {% endif %}
+            {% set button_configurations.data = dict(button_configurations.data, **{button_number: button_setting}) %}
+          {% endif %}
+        {% endfor %}
+        {{ button_configurations.data }}
+
+  #--- Phase 2: Interactive Session Loop with Realtime State Listening ---#
+  - alias: "Repeat: Maintain peer-to-peer session until dismissal or timeout"
+    repeat:
+      count: 100
+      sequence:
+        - alias: "Variables: Snapshot active speaker states and group memberships"
+          variables:
+            speaker_state_snapshot: >-
+              {% set snapshot = namespace(items=[]) %}
+              {% for speaker_entity in active_speaker_entities %}
+                {% set snapshot.items = snapshot.items + [[speaker_entity, states(speaker_entity), state_attr(speaker_entity, 'group_members') | default([], true)]] %}
+              {% endfor %}
+              {{ snapshot.items }}
+
+        - alias: "Wait: Await button press, external group or state change, or timeout"
+          wait_for_trigger:
+            - alias: "Event: Z-Wave single button press (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 0
+              id: trigger_button_pressed
+
+            - alias: "Event: Z-Wave single button press (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyPressed
+              id: trigger_button_pressed
+
+            - alias: "Event: Z-Wave button double press (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 3
+              id: trigger_button_double_pressed
+
+            - alias: "Event: Z-Wave button double press (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyPressed2x
+              id: trigger_button_double_pressed
+
+            - alias: "Event: Z-Wave button hold (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 2
+              id: trigger_button_held
+
+            - alias: "Event: Z-Wave button hold (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyHeldDown
+              id: trigger_button_held
+
+            - alias: "Event: Overlay deactivate event received"
+              trigger: event
+              event_type: logic_group_matrix_overlay
+              event_data:
+                action: deactivate
+                device_id: "{{ target_device_id }}"
+              id: trigger_overlay_cancelled
+
+            - alias: "Template: Active speaker playback state or group membership changed"
+              trigger: template
+              value_template: >-
+                {% set current_snapshot = namespace(items=[]) %}
+                {% for speaker_entity in active_speaker_entities %}
+                  {% set current_snapshot.items = current_snapshot.items + [[speaker_entity, states(speaker_entity), state_attr(speaker_entity, 'group_members') | default([], true)]] %}
+                {% endfor %}
+                {{ current_snapshot.items != speaker_state_snapshot }}
+              id: trigger_external_state_changed
+          timeout:
+            seconds: "{{ config_dismiss_timeout if config_dismiss_timeout_enable else 86400 }}"
+          continue_on_timeout: true
+
+        #--- Phase 3: Evaluate Wait Result ---#
+        - alias: "Choose: Handle wait result"
+          choose:
+            # =================================================================
+            # TIMEOUT OR EXTERNAL CANCEL
+            # =================================================================
+            - alias: "Selection timed out or cancelled"
+              conditions:
+                - alias: "Verify: Wait timed out or cancelled"
+                  condition: template
+                  value_template: >-
+                    {{ wait.trigger is none or
+                       wait.trigger.id | default('') in ['trigger_overlay_cancelled', ''] }}
+              sequence:
+                - alias: "Log: Log session timeout or cancellation"
+                  action: system_log.write
+                  enabled: !input input_debug_enable
+                  data:
+                    level: debug
+                    logger: "{{ debug_logger }}"
+                    message: "[Session Concluded] Timeout or cancel received for device {{ target_device_id }}"
+                - alias: "Overlay: Deactivate lock and restore status LEDs"
+                  action: logic_group_matrix.deactivate_overlay
+                  continue_on_error: true
+                  data:
+                    device_id: "{{ target_device_id }}"
+                    restore_status_leds: true
+                    event_action: "{{ 'timeout' if wait.trigger is none else 'deactivate' }}"
+                    fire_event: true
+                - alias: "Stop: Terminate overlay session"
+                  stop: "Overlay session concluded"
+
+            # =================================================================
+            # MANUAL DISMISS GESTURE
+            # =================================================================
+            - alias: "Manual dismiss gesture received"
+              conditions:
+                - alias: "Verify: Manual dismiss enabled and gesture matched on allowed button"
+                  condition: template
+                  value_template: >-
+                    {% if not config_dismiss_manual_enable or wait.trigger is none %}
+                      false
+                    {% else %}
+                      {% set clicked_button_key = ((wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0)) | string %}
+                      {% set is_button_allowed = (config_dismiss_buttons | count == 0) or (clicked_button_key in (config_dismiss_buttons | map('string') | list)) %}
+                      {% set is_hold_match = (wait.trigger.id == 'trigger_button_held' and config_dismiss_gestures in ['hold', 'both']) %}
+                      {% set is_group_all_double = (config_group_all_enable and (config_group_all_trigger == 'button_' ~ clicked_button_key ~ '_double' or (clicked_button_key == '4' and (config_button_4_speaker | default('', true) | trim) == ''))) %}
+                      {% set is_double_match = (wait.trigger.id == 'trigger_button_double_pressed' and config_dismiss_gestures in ['double_press', 'both'] and not is_group_all_double) %}
+                      {{ is_button_allowed and (is_hold_match or is_double_match) }}
+                    {% endif %}
+              sequence:
+                - alias: "Log: Log manual dismiss"
+                  action: system_log.write
+                  enabled: !input input_debug_enable
+                  data:
+                    level: debug
+                    logger: "{{ debug_logger }}"
+                    message: "[Manual Dismiss] Dismissing overlay immediately on device {{ target_device_id }}"
+                - alias: "Overlay: Deactivate lock and restore status LEDs"
+                  action: logic_group_matrix.deactivate_overlay
+                  continue_on_error: true
+                  data:
+                    device_id: "{{ target_device_id }}"
+                    restore_status_leds: true
+                    event_action: deactivate
+                    fire_event: true
+                - alias: "Stop: Terminate overlay session on manual dismiss"
+                  stop: "Overlay session dismissed manually"
+
+            # =================================================================
+            # EXTERNAL STATE CHANGED
+            # =================================================================
+            - alias: "External state changed: refresh LEDs"
+              conditions:
+                - alias: "Verify: External state changed event"
+                  condition: template
+                  value_template: "{{ wait.trigger is not none and wait.trigger.id == 'trigger_external_state_changed' }}"
+              sequence:
+                - alias: "Overlay: Refresh wall controller LEDs to match external state changes"
+                  action: logic_group_matrix.update_overlay
+                  continue_on_error: true
+                  data:
+                    device_id: "{{ target_device_id }}"
+                    brightness: "{{ config_overlay_brightness }}"
+                    leds: >-
+                      {% set color_master = resolved_speaker_colors['master'] %}
+                      {% set color_joined = resolved_speaker_colors['joined'] %}
+                      {% set color_group_all = resolved_speaker_colors['group_all'] %}
+                      {% set color_standby = resolved_speaker_colors['standby'] %}
+                      {% set color_independent = resolved_speaker_colors['independent'] %}
+                      {% set registered_overlay_entry = (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) %}
+                      {% set session_master_entity = registered_overlay_entry.get('session_master', '') %}
+                      {% set current_master = namespace(entity='') %}
+                      {% if session_master_entity in active_speaker_entities %}
+                        {% set current_master.entity = session_master_entity %}
+                      {% endif %}
+                      {% if current_master.entity == '' %}
+                        {% for candidate_speaker in active_speaker_entities %}
+                          {% set candidate_group_members = state_attr(candidate_speaker, 'group_members') | default([], true) %}
+                          {% if candidate_group_members | count > 1 and current_master.entity == '' %}
+                            {% set current_master.entity = candidate_group_members[0] if candidate_group_members[0] in active_speaker_entities else candidate_speaker %}
+                          {% endif %}
+                        {% endfor %}
+                      {% endif %}
+                      {% if current_master.entity == '' %}
+                        {% set playing_speaker_entities = active_speaker_entities | select('is_state', 'playing') | list %}
+                        {% if config_button_1_speaker in playing_speaker_entities %}
+                          {% set current_master.entity = config_button_1_speaker %}
+                        {% elif playing_speaker_entities | count > 0 %}
+                          {% set current_master.entity = playing_speaker_entities | first %}
+                        {% endif %}
+                      {% endif %}
+                      {% if current_master.entity == '' %}
+                        {% set current_master.entity = config_button_1_speaker %}
+                      {% endif %}
+                      {% set master_group_members = state_attr(current_master.entity, 'group_members') | default([], true) %}
+                      {% set button_configurations = namespace(data={}) %}
+                      {% for button_number, target_speaker_entity in [('1', config_button_1_speaker), ('2', config_button_2_speaker), ('3', config_button_3_speaker), ('4', config_button_4_speaker)] %}
+                        {% if button_number in active_overlay_buttons %}
+                          {% set is_button_4_dedicated_group_all = (button_number == '4' and (config_group_all_enable and (config_group_all_trigger == 'button_4_single' or target_speaker_entity == ''))) %}
+                          {% if is_button_4_dedicated_group_all %}
+                            {% set follower_speaker_entities = active_speaker_entities | reject('eq', current_master.entity) | list %}
+                            {% set are_all_followers_joined = (follower_speaker_entities | count > 0) and (follower_speaker_entities | reject('in', master_group_members) | list | count == 0) %}
+                            {% set button_setting = color_joined if are_all_followers_joined else color_group_all %}
+                          {% elif target_speaker_entity != '' %}
+                            {% set is_master_speaker = (target_speaker_entity == current_master.entity) %}
+                            {% set is_joined_follower = (target_speaker_entity in master_group_members and not is_master_speaker) %}
+                            {% set is_independent_playback = (states(target_speaker_entity) == 'playing' and not is_master_speaker and not is_joined_follower) %}
+                            {% if is_master_speaker %}
+                              {% set button_setting = color_master %}
+                            {% elif is_joined_follower %}
+                              {% set button_setting = color_joined %}
+                            {% elif is_independent_playback %}
+                              {% set button_setting = {'color': color_independent, 'blink': true} if config_independent_media_blink else color_independent %}
+                            {% else %}
+                              {% set button_setting = color_standby %}
+                            {% endif %}
+                          {% else %}
+                            {% set button_setting = 'off' %}
+                          {% endif %}
+                          {% set button_configurations.data = dict(button_configurations.data, **{button_number: button_setting}) %}
+                        {% endif %}
+                      {% endfor %}
+                      {{ button_configurations.data }}
+
+            # =================================================================
+            # BUTTON PRESSED (SINGLE OR DOUBLE CLICK)
+            # =================================================================
+            - alias: "Button pressed: toggle speaker, group all, or transfer queue"
+              conditions:
+                - alias: "Verify: Z-Wave button event received"
+                  condition: template
+                  value_template: >-
+                    {{ wait.trigger is not none and
+                       wait.trigger.id | default('') in ['trigger_button_pressed', 'trigger_button_double_pressed'] }}
+              sequence:
+                - alias: "Variables: Resolve clicked button properties"
+                  variables:
+                    pressed_button: "{{ (wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0) }}"
+                    is_double_press: "{{ wait.trigger.id == 'trigger_button_double_pressed' }}"
+                    is_group_all_button: >-
+                      {{ config_group_all_enable and (
+                        (config_group_all_trigger == 'button_4_double' and pressed_button == 4 and is_double_press) or
+                        (config_group_all_trigger == 'button_1_double' and pressed_button == 1 and is_double_press) or
+                        (config_group_all_trigger == 'button_2_double' and pressed_button == 2 and is_double_press) or
+                        (config_group_all_trigger == 'button_3_double' and pressed_button == 3 and is_double_press) or
+                        (config_group_all_trigger == 'button_4_single' and pressed_button == 4 and not is_double_press) or
+                        (pressed_button == 4 and (config_button_4_speaker | default('', true) | trim) == '' and config_group_all_trigger in ['button_4_single', 'button_4_double'])
+                      ) }}
+                    target_speaker: >-
+                      {% set clicked_button_key = (wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0) %}
+                      {% if clicked_button_key == 1 %}
+                        {{ config_button_1_speaker }}
+                      {% elif clicked_button_key == 2 %}
+                        {{ config_button_2_speaker }}
+                      {% elif clicked_button_key == 3 %}
+                        {{ config_button_3_speaker }}
+                      {% elif clicked_button_key == 4 and not (config_group_all_enable and config_group_all_trigger == 'button_4_single') %}
+                        {{ config_button_4_speaker }}
+                      {% else %}
+                        ""
+                      {% endif %}
+
+                - alias: "Log: Log button press execution"
+                  action: system_log.write
+                  enabled: !input input_debug_enable
+                  data:
+                    level: debug
+                    logger: "{{ debug_logger }}"
+                    message: "[Button Press] Button {{ pressed_button }} pressed (speaker: {{ target_speaker }}, is_double: {{ is_double_press }}, is_group_all: {{ is_group_all_button }})"
+
+                # Execute Tactile Feedback and Backend Action in Parallel
+                - alias: "Parallel: Instant tactile blink and execute media player action"
+                  parallel:
+                    - alias: "LED: Provide instant visual blink feedback on active pressed button"
+                      if:
+                        - alias: "Verify: Pressed button is active in this overlay"
+                          condition: template
+                          value_template: "{{ (pressed_button | string) in active_overlay_buttons }}"
+                      then:
+                        - alias: "Overlay: Blink pressed button LED"
+                          action: logic_group_matrix.set_led
+                          continue_on_error: true
+                          data:
+                            device_id: "{{ target_device_id }}"
+                            mode: override
+                            brightness: "{{ config_overlay_brightness }}"
+                            color_preset: white
+                            buttons:
+                              - "{{ pressed_button | string }}"
+                            blink: true
+                            blink_interval: 2
+
+                    - alias: "Sequence: Execute media player action"
+                      sequence:
+                        # Case 1: Double-click on any speaker zone -> Pause independent speaker (during TV) or Dynamic Handoff (music)
+                        - alias: "Logic: Execute pause on independent speaker during TV or dynamic handoff during music"
+                          if:
+                            - alias: "Verify: Double press on a configured speaker zone"
+                              condition: template
+                              value_template: "{{ is_double_press and not (is_group_all_button | bool(false)) and (target_speaker | default('', true) | trim) != '' }}"
+                          then:
+                            - alias: "Variables: Resolve current master, independent playback status, and hardware source"
+                              variables:
+                                registry_entry: "{{ (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) }}"
+                                current_master: "{{ registry_entry.get('session_master', config_button_1_speaker) }}"
+                                master_members: "{{ state_attr(current_master, 'group_members') | default([], true) }}"
+                                is_master_hardware_source: "{{ (state_attr(current_master, 'source') | default('', true)) in ['TV', 'Line-in'] }}"
+                                is_target_independent: "{{ states(target_speaker) == 'playing' and target_speaker != current_master and target_speaker not in master_members }}"
+                                target_group_members: "{{ state_attr(target_speaker, 'group_members') | default([], true) }}"
+                                source_player: "{{ active_speaker_entities | reject('eq', target_speaker) | select('is_state', 'playing') | list | first | default('', true) }}"
+                                is_source_hardware_input: "{{ source_player != '' and (state_attr(source_player, 'source') | default('', true)) in ['TV', 'Line-in'] }}"
+                                has_music_assistant_queue: "{{ source_player != '' and state_attr(source_player, 'active_queue') is not none }}"
+                            - alias: "Choose: Stop independent room playback during TV or transfer music queue"
+                              choose:
+                                - alias: "Master is on TV and target is playing independent music: silence target room"
+                                  conditions:
+                                    - alias: "Verify: Hardware master active and target speaker is playing independently"
+                                      condition: template
+                                      value_template: "{{ (is_master_hardware_source | bool(false)) and (is_target_independent | bool(false)) }}"
+                                  sequence:
+                                    - alias: "Logic: Unjoin target if grouped with another room, else pause solo playback"
+                                      if:
+                                        - alias: "Verify: Target speaker is grouped with at least one other room"
+                                          condition: template
+                                          value_template: "{{ target_group_members is iterable and target_group_members is not string and target_group_members | count > 1 }}"
+                                      then:
+                                        - alias: "Media: Unjoin target speaker from its independent music group"
+                                          action: media_player.unjoin
+                                          continue_on_error: true
+                                          target:
+                                            entity_id: "{{ target_speaker }}"
+                                      else:
+                                        - alias: "Media: Pause independent playback on target speaker"
+                                          action: media_player.media_pause
+                                          continue_on_error: true
+                                          target:
+                                            entity_id: "{{ target_speaker }}"
+
+                                - alias: "Non-hardware master: transfer music queue and update session master"
+                                  conditions:
+                                    - alias: "Verify: Master is not locked to a hardware input such as TV"
+                                      condition: template
+                                      value_template: "{{ not (is_master_hardware_source | bool(false)) }}"
+                                  sequence:
+                                    - alias: "Music Assistant: Transfer queue to target speaker when active queue exists"
+                                      if:
+                                        - alias: "Verify: Playing non-hardware source with active Music Assistant queue exists"
+                                          condition: template
+                                          value_template: "{{ source_player != '' and not (is_source_hardware_input | bool(false)) and (has_music_assistant_queue | bool(false)) }}"
+                                      then:
+                                        - alias: "Music Assistant: Transfer active playback queue"
+                                          action: music_assistant.transfer_queue
+                                          continue_on_error: true
+                                          target:
+                                            entity_id: "{{ target_speaker }}"
+                                          data:
+                                            source_player: "{{ source_player }}"
+                                            auto_play: true
+                                    - alias: "Overlay: Update session master atomically"
+                                      action: logic_group_matrix.update_overlay
+                                      data:
+                                        device_id: "{{ target_device_id }}"
+                                        metadata:
+                                          session_master: "{{ target_speaker }}"
+
+                        # Case 2: Group all / Ungroup all toggle
+                        - alias: "Logic: Execute group all or ungroup all"
+                          if:
+                            - alias: "Verify: Pressed button is group all"
+                              condition: template
+                              value_template: "{{ is_group_all_button | bool(false) }}"
+                          then:
+                            - alias: "Variables: Resolve current master and followers"
+                              variables:
+                                all_speaker_entities: "{{ active_speaker_entities }}"
+                                session_master: >-
+                                  {% set registry_entry = (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) %}
+                                  {{ registry_entry.get('session_master', '') }}
+                                current_master: >-
+                                  {% set master_resolution = namespace(lead='') %}
+                                  {% if session_master in all_speaker_entities %}
+                                    {% set master_resolution.lead = session_master %}
+                                  {% endif %}
+                                  {% if master_resolution.lead == '' %}
+                                    {% for speaker_entity in all_speaker_entities %}
+                                      {% set group_member_entities = state_attr(speaker_entity, 'group_members') | default([], true) %}
+                                      {% if group_member_entities | count > 1 and master_resolution.lead == '' %}
+                                        {% set master_resolution.lead = group_member_entities[0] if group_member_entities[0] in all_speaker_entities else speaker_entity %}
+                                      {% endif %}
+                                    {% endfor %}
+                                  {% endif %}
+                                  {% if master_resolution.lead == '' %}
+                                    {% set playing_speaker_entities = all_speaker_entities | select('is_state', 'playing') | list %}
+                                    {% if config_button_1_speaker in playing_speaker_entities %}
+                                      {% set master_resolution.lead = config_button_1_speaker %}
+                                    {% elif playing_speaker_entities | count > 0 %}
+                                      {% set master_resolution.lead = playing_speaker_entities | first %}
+                                    {% endif %}
+                                  {% endif %}
+                                  {% if master_resolution.lead == '' %}
+                                    {% set master_resolution.lead = config_button_1_speaker %}
+                                  {% endif %}
+                                  {{ master_resolution.lead }}
+                                followers_to_join: "{{ all_speaker_entities | reject('eq', current_master) | list }}"
+                                master_members: "{{ state_attr(current_master, 'group_members') | default([], true) }}"
+                                is_all_already_joined: >-
+                                  {{ (followers_to_join | count > 0) and (followers_to_join | reject('in', master_members) | list | count == 0) }}
+                            - alias: "Choose: Ungroup all or join all"
+                              choose:
+                                - alias: "All are already joined: unjoin all followers"
+                                  conditions:
+                                    - alias: "Verify: All followers currently joined"
+                                      condition: template
+                                      value_template: "{{ is_all_already_joined | bool(false) }}"
+                                  sequence:
+                                    - alias: "Repeat: Unjoin each follower"
+                                      repeat:
+                                        for_each: "{{ followers_to_join }}"
+                                        sequence:
+                                          - alias: "Media: Unjoin follower"
+                                            action: media_player.unjoin
+                                            continue_on_error: true
+                                            target:
+                                              entity_id: "{{ repeat.item }}"
+
+                                - alias: "Not all are joined: join all followers to current master"
+                                  conditions:
+                                    - alias: "Verify: Not all joined"
+                                      condition: template
+                                      value_template: "{{ not (is_all_already_joined | bool(false)) and followers_to_join | count > 0 }}"
+                                  sequence:
+                                    - alias: "Media: Join all other speakers to current master"
+                                      action: media_player.join
+                                      continue_on_error: true
+                                      target:
+                                        entity_id: "{{ current_master }}"
+                                      data:
+                                        group_members: "{{ followers_to_join }}"
+
+                        # Case 3: Individual speaker single-click toggle
+                        - alias: "Logic: Execute peer-to-peer toggle on target speaker"
+                          if:
+                            - alias: "Verify: Single click on a valid target speaker"
+                              condition: template
+                              value_template: "{{ not is_double_press and not (is_group_all_button | bool(false)) and (target_speaker | default('', true) | trim) != '' }}"
+                          then:
+                            - alias: "Variables: Resolve current master and speaker relation"
+                              variables:
+                                all_speaker_entities: "{{ active_speaker_entities }}"
+                                session_master: >-
+                                  {% set registry_entry = (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) %}
+                                  {{ registry_entry.get('session_master', '') }}
+                                current_master: >-
+                                  {% set master_resolution = namespace(lead='') %}
+                                  {% if session_master in all_speaker_entities %}
+                                    {% set master_resolution.lead = session_master %}
+                                  {% endif %}
+                                  {% if master_resolution.lead == '' %}
+                                    {% for speaker_entity in all_speaker_entities %}
+                                      {% set group_member_entities = state_attr(speaker_entity, 'group_members') | default([], true) %}
+                                      {% if group_member_entities | count > 1 and master_resolution.lead == '' %}
+                                        {% set master_resolution.lead = group_member_entities[0] if group_member_entities[0] in all_speaker_entities else speaker_entity %}
+                                      {% endif %}
+                                    {% endfor %}
+                                  {% endif %}
+                                  {% if master_resolution.lead == '' %}
+                                    {% set playing_speaker_entities = all_speaker_entities | select('is_state', 'playing') | list %}
+                                    {% if config_button_1_speaker in playing_speaker_entities %}
+                                      {% set master_resolution.lead = config_button_1_speaker %}
+                                    {% elif playing_speaker_entities | count > 0 %}
+                                      {% set master_resolution.lead = playing_speaker_entities | first %}
+                                    {% endif %}
+                                  {% endif %}
+                                  {% if master_resolution.lead == '' %}
+                                    {% set master_resolution.lead = config_button_1_speaker %}
+                                  {% endif %}
+                                  {{ master_resolution.lead }}
+                                target_state: "{{ states(target_speaker) }}"
+                                is_master_hardware_source: "{{ (state_attr(current_master, 'source') | default('', true)) in ['TV', 'Line-in'] }}"
+                                master_members: "{{ state_attr(current_master, 'group_members') | default([], true) }}"
+                                is_target_master: "{{ target_speaker == current_master }}"
+                                is_target_joined: "{{ (target_speaker in master_members) and target_speaker != current_master }}"
+                                is_target_independent: "{{ target_state == 'playing' and target_speaker != current_master and target_speaker not in master_members }}"
+                                master_followers: "{{ master_members | reject('eq', current_master) | list }}"
+
+                            - alias: "Choose: Action based on target role"
+                              choose:
+                                # A. TARGET IS CURRENT MASTER
+                                - alias: "Target is current master"
+                                  conditions:
+                                    - alias: "Verify: Target is current master"
+                                      condition: template
+                                      value_template: "{{ is_target_master | bool(false) }}"
+                                  sequence:
+                                    - alias: "Choose: Master action based on followers and hardware anchor"
+                                      choose:
+                                        # A0: Hardware-anchored master (e.g. TV) with followers -> Unjoin followers only, keep anchor intact
+                                        - alias: "Hardware-anchored master has followers: unjoin followers only"
+                                          conditions:
+                                            - alias: "Verify: Master is on hardware input such as TV and has followers"
+                                              condition: template
+                                              value_template: "{{ (is_master_hardware_source | bool(false)) and master_followers | count > 0 }}"
+                                          sequence:
+                                            - alias: "Repeat: Unjoin each follower from hardware-anchored master"
+                                              repeat:
+                                                for_each: "{{ master_followers }}"
+                                                sequence:
+                                                  - alias: "Media: Unjoin follower from TV audio group"
+                                                    action: media_player.unjoin
+                                                    continue_on_error: true
+                                                    target:
+                                                      entity_id: "{{ repeat.item }}"
+
+                                        # A1: Non-hardware master has followers -> Handoff to next follower
+                                        - alias: "Master has followers: transfer leadership to next follower"
+                                          conditions:
+                                            - alias: "Verify: Non-hardware master has followers"
+                                              condition: template
+                                              value_template: "{{ not (is_master_hardware_source | bool(false)) and master_followers | count > 0 }}"
+                                          sequence:
+                                            - alias: "Variables: Resolve new master from followers in priority order"
+                                              variables:
+                                                new_master: "{{ (all_speaker_entities | reject('eq', target_speaker) | select('in', master_followers) | list | first) | default('', true) }}"
+                                                remaining_followers: "{{ master_followers | reject('eq', new_master) | list }}"
+                                            - alias: "Logic: Transfer queue if master has an active Music Assistant queue"
+                                              if:
+                                                - alias: "Verify: New master exists and former master has active Music Assistant queue"
+                                                  condition: template
+                                                  value_template: "{{ new_master != '' and target_state in ['playing', 'paused'] and state_attr(target_speaker, 'active_queue') is not none }}"
+                                              then:
+                                                - alias: "Music Assistant: Transfer queue to new master"
+                                                  action: music_assistant.transfer_queue
+                                                  continue_on_error: true
+                                                  target:
+                                                    entity_id: "{{ new_master }}"
+                                                  data:
+                                                    source_player: "{{ target_speaker }}"
+                                                    auto_play: true
+                                            - alias: "Media: Leave group on former master"
+                                              action: media_player.unjoin
+                                              continue_on_error: true
+                                              target:
+                                                entity_id: "{{ target_speaker }}"
+                                            - alias: "Media: Join remaining followers to new master"
+                                              if:
+                                                - alias: "Verify: New master and remaining followers exist"
+                                                  condition: template
+                                                  value_template: "{{ new_master != '' and remaining_followers | count > 0 }}"
+                                              then:
+                                                - alias: "Media: Join followers"
+                                                  action: media_player.join
+                                                  continue_on_error: true
+                                                  target:
+                                                    entity_id: "{{ new_master }}"
+                                                  data:
+                                                    group_members: "{{ remaining_followers }}"
+                                            - alias: "Helper: Update session master to new master if resolved"
+                                              if:
+                                                - alias: "Verify: New master entity is non-empty"
+                                                  condition: template
+                                                  value_template: "{{ new_master != '' }}"
+                                              then:
+                                                - alias: "Overlay: Update session master atomically"
+                                                  action: logic_group_matrix.update_overlay
+                                                  data:
+                                                    device_id: "{{ target_device_id }}"
+                                                    metadata:
+                                                      session_master: "{{ new_master }}"
+
+                                        # A2: Solo non-hardware master (no followers) -> Toggle Play/Pause
+                                        - alias: "Solo master: toggle play or pause"
+                                          conditions:
+                                            - alias: "Verify: Non-hardware master has no followers"
+                                              condition: template
+                                              value_template: "{{ not (is_master_hardware_source | bool(false)) and master_followers | count == 0 }}"
+                                          sequence:
+                                            - alias: "Media: Toggle play pause"
+                                              action: media_player.media_play_pause
+                                              continue_on_error: true
+                                              target:
+                                                entity_id: "{{ target_speaker }}"
+
+                                # B. TARGET IS JOINED FOLLOWER
+                                - alias: "Target is joined follower: unjoin from group"
+                                  conditions:
+                                    - alias: "Verify: Target is currently joined"
+                                      condition: template
+                                      value_template: "{{ is_target_joined | bool(false) }}"
+                                  sequence:
+                                    - alias: "Media: Unjoin target from master"
+                                      action: media_player.unjoin
+                                      continue_on_error: true
+                                      target:
+                                        entity_id: "{{ target_speaker }}"
+
+                                # C. TARGET IS PLAYING INDEPENDENT MEDIA
+                                - alias: "Target is playing independent media: pause and join"
+                                  conditions:
+                                    - alias: "Verify: Target is playing independently"
+                                      condition: template
+                                      value_template: "{{ is_target_independent | bool(false) }}"
+                                  sequence:
+                                    - alias: "Media: Pause independent playback"
+                                      action: media_player.media_pause
+                                      continue_on_error: true
+                                      target:
+                                        entity_id: "{{ target_speaker }}"
+                                    - alias: "Media: Join target speaker to current master"
+                                      action: media_player.join
+                                      continue_on_error: true
+                                      target:
+                                        entity_id: "{{ current_master }}"
+                                      data:
+                                        group_members:
+                                          - "{{ target_speaker }}"
+
+                                # D. TARGET IS IN STANDBY (WHITE)
+                                - alias: "Target is in standby: join to current master"
+                                  conditions:
+                                    - alias: "Verify: Target is unjoined standby"
+                                      condition: template
+                                      value_template: "{{ not (is_target_master | bool(false)) and not (is_target_joined | bool(false)) and not (is_target_independent | bool(false)) }}"
+                                  sequence:
+                                    - alias: "Media: Join target speaker to current master"
+                                      action: media_player.join
+                                      continue_on_error: true
+                                      target:
+                                        entity_id: "{{ current_master }}"
+                                      data:
+                                        group_members:
+                                          - "{{ target_speaker }}"
+                                    - alias: "Overlay: Ensure session master is preserved"
+                                      action: logic_group_matrix.update_overlay
+                                      data:
+                                        device_id: "{{ target_device_id }}"
+                                        metadata:
+                                          session_master: "{{ current_master }}"
+
+                #--- Phase 4: Refresh Wall Controller LEDs with Updated Group State ---#
+                - alias: "Wait: Settle delay for media player join or unjoin"
+                  delay:
+                    milliseconds: >-
+                      {{ 1200 if (is_group_all_button | bool(false)) else 800 }}
+
+                - alias: "Overlay: Refresh wall controller LEDs to match current group state"
+                  action: logic_group_matrix.update_overlay
+                  continue_on_error: true
+                  data:
+                    device_id: "{{ target_device_id }}"
+                    brightness: "{{ config_overlay_brightness }}"
+                    leds: >-
+                      {% set color_master = resolved_speaker_colors['master'] %}
+                      {% set color_joined = resolved_speaker_colors['joined'] %}
+                      {% set color_group_all = resolved_speaker_colors['group_all'] %}
+                      {% set color_standby = resolved_speaker_colors['standby'] %}
+                      {% set color_independent = resolved_speaker_colors['independent'] %}
+                      {% set registered_overlay_entry = (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) %}
+                      {% set session_master_entity = registered_overlay_entry.get('session_master', '') %}
+                      {% set current_master = namespace(entity='') %}
+                      {% if session_master_entity in active_speaker_entities %}
+                        {% set current_master.entity = session_master_entity %}
+                      {% endif %}
+                      {% if current_master.entity == '' %}
+                        {% for candidate_speaker in active_speaker_entities %}
+                          {% set candidate_group_members = state_attr(candidate_speaker, 'group_members') | default([], true) %}
+                          {% if candidate_group_members | count > 1 and current_master.entity == '' %}
+                            {% set current_master.entity = candidate_group_members[0] if candidate_group_members[0] in active_speaker_entities else candidate_speaker %}
+                          {% endif %}
+                        {% endfor %}
+                      {% endif %}
+                      {% if current_master.entity == '' %}
+                        {% set playing_speaker_entities = active_speaker_entities | select('is_state', 'playing') | list %}
+                        {% if config_button_1_speaker in playing_speaker_entities %}
+                          {% set current_master.entity = config_button_1_speaker %}
+                        {% elif playing_speaker_entities | count > 0 %}
+                          {% set current_master.entity = playing_speaker_entities | first %}
+                        {% endif %}
+                      {% endif %}
+                      {% if current_master.entity == '' %}
+                        {% set current_master.entity = config_button_1_speaker %}
+                      {% endif %}
+                      {% set master_group_members = state_attr(current_master.entity, 'group_members') | default([], true) %}
+                      {% set button_configurations = namespace(data={}) %}
+                      {% for button_number, target_speaker_entity in [('1', config_button_1_speaker), ('2', config_button_2_speaker), ('3', config_button_3_speaker), ('4', config_button_4_speaker)] %}
+                        {% if button_number in active_overlay_buttons %}
+                          {% set is_button_4_dedicated_group_all = (button_number == '4' and (config_group_all_enable and (config_group_all_trigger == 'button_4_single' or target_speaker_entity == ''))) %}
+                          {% if is_button_4_dedicated_group_all %}
+                            {% set follower_speaker_entities = active_speaker_entities | reject('eq', current_master.entity) | list %}
+                            {% set are_all_followers_joined = (follower_speaker_entities | count > 0) and (follower_speaker_entities | reject('in', master_group_members) | list | count == 0) %}
+                            {% set button_setting = color_joined if are_all_followers_joined else color_group_all %}
+                          {% elif target_speaker_entity != '' %}
+                            {% set is_master_speaker = (target_speaker_entity == current_master.entity) %}
+                            {% set is_joined_follower = (target_speaker_entity in master_group_members and not is_master_speaker) %}
+                            {% set is_independent_playback = (states(target_speaker_entity) == 'playing' and not is_master_speaker and not is_joined_follower) %}
+                            {% if is_master_speaker %}
+                              {% set button_setting = color_master %}
+                            {% elif is_joined_follower %}
+                              {% set button_setting = color_joined %}
+                            {% elif is_independent_playback %}
+                              {% set button_setting = {'color': color_independent, 'blink': true} if config_independent_media_blink else color_independent %}
+                            {% else %}
+                              {% set button_setting = color_standby %}
+                            {% endif %}
+                          {% else %}
+                            {% set button_setting = 'off' %}
+                          {% endif %}
+                          {% set button_configurations.data = dict(button_configurations.data, **{button_number: button_setting}) %}
+                        {% endif %}
+                      {% endfor %}
+                      {{ button_configurations.data }}
+
+  #--- Phase 4: Fallback Final Cleanup ---#
+  - alias: "Overlay: Final safety cleanup if loop terminates"
+    action: logic_group_matrix.deactivate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      restore_status_leds: true
+      event_action: deactivate
+      fire_event: true

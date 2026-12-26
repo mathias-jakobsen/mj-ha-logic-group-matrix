@@ -1,0 +1,100 @@
+"""The Logic Group Matrix integration."""
+
+from __future__ import annotations
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+
+from .const import (
+    CONF_FAILSAFE_TIMEOUT_SECONDS,
+    CONF_LEGACY_TWO_STEP_RESET,
+    CONF_MAX_CONCURRENT_NODES,
+    CONF_OVERLAY_PACING_MS,
+    CONF_STATUS_PACING_MS,
+    DEFAULT_FAILSAFE_TIMEOUT_SECONDS,
+    DEFAULT_LEGACY_TWO_STEP_RESET,
+    DEFAULT_MAX_CONCURRENT_NODES,
+    DEFAULT_OVERLAY_PACING_MS,
+    DEFAULT_STATUS_PACING_MS,
+    DOMAIN,
+    PLATFORMS,
+)
+from .manager import MatrixManager
+from .services import async_register_services
+from .zwave_transport import TransportConfig
+
+type MatrixConfigEntry = ConfigEntry[MatrixManager]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+def _transport_config_from_entry(entry: MatrixConfigEntry) -> TransportConfig:
+    """Build TransportConfig from ConfigEntry options."""
+    options = entry.options
+    return TransportConfig(
+        overlay_pacing_ms=int(
+            options.get(CONF_OVERLAY_PACING_MS, DEFAULT_OVERLAY_PACING_MS)
+        ),
+        status_pacing_ms=int(
+            options.get(CONF_STATUS_PACING_MS, DEFAULT_STATUS_PACING_MS)
+        ),
+        max_concurrent_nodes=int(
+            options.get(CONF_MAX_CONCURRENT_NODES, DEFAULT_MAX_CONCURRENT_NODES)
+        ),
+        legacy_two_step_reset=bool(
+            options.get(CONF_LEGACY_TWO_STEP_RESET, DEFAULT_LEGACY_TWO_STEP_RESET)
+        ),
+    )
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the Logic Group Matrix integration domain and register service actions."""
+    async_register_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: MatrixConfigEntry) -> bool:
+    """Set up Logic Group Matrix from a config entry."""
+    transport_config = _transport_config_from_entry(entry)
+    failsafe_timeout = int(
+        entry.options.get(
+            CONF_FAILSAFE_TIMEOUT_SECONDS, DEFAULT_FAILSAFE_TIMEOUT_SECONDS
+        )
+    )
+
+    manager = MatrixManager(
+        hass=hass,
+        transport_config=transport_config,
+        failsafe_timeout_seconds=failsafe_timeout,
+    )
+    entry.runtime_data = manager
+
+    await manager.async_start()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    return True
+
+
+async def _async_options_updated(
+    hass: HomeAssistant, entry: MatrixConfigEntry
+) -> None:
+    """Apply updated options live without restarting the manager."""
+    manager = entry.runtime_data
+    manager.update_options(
+        transport_config=_transport_config_from_entry(entry),
+        failsafe_timeout_seconds=int(
+            entry.options.get(
+                CONF_FAILSAFE_TIMEOUT_SECONDS, DEFAULT_FAILSAFE_TIMEOUT_SECONDS
+            )
+        ),
+    )
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: MatrixConfigEntry) -> bool:
+    """Unload a Logic Group Matrix config entry."""
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        await entry.runtime_data.async_shutdown()
+    return unload_ok

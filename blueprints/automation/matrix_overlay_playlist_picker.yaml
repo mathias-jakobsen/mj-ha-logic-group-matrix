@@ -1,0 +1,1293 @@
+#-----------------------------------------------------------#
+#      Blueprint - Logic Group Matrix overlay - Playlist picker
+#      Author: matjak
+#-----------------------------------------------------------#
+
+blueprint:
+  name: "Logic Group Matrix overlay - Playlist picker"
+  author: matjak
+  source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_playlist_picker.yaml
+  description: |
+    ## Summary
+    Transient overlay for Logic Group Logic Group Matrix and ZDB5100 wall controllers that illuminates all 4 buttons in playlist-specific colors, allows instant selection of up to 4 music playlists, controls playback on a target media player, and restores status LEDs cleanly via the Logic Group Matrix integration.
+
+    ## Key features
+    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Single-call atomic button locking and CC 51 playlist color display via `logic_group_matrix.activate_overlay`.
+    - Instant tactile hardware blink confirmation running in parallel with media playback startup.
+    - Self-contained media playback with optional unjoin, startup volume, shuffle, and repeat mode.
+    - Optional active playlist `input_text` helper tracking with continuous inactivity timeout reset.
+    - Instant shadow-cache status LED restoration on dismissal, timeout, or playback confirmation.
+
+    ## Requirements
+    - Home Assistant 2026.3.0 or newer.
+    - Logic Group Matrix custom integration (`logic_group_matrix`).
+
+    ## Usage notes
+    - Select target Logic Group Matrix controllers and a media player entity.
+    - Configure up to 4 playlist slots with custom colors and media items.
+    - Run `logic_group_matrix.configure_device` once on each controller to decouple local outputs and enable Parameter 10.
+    <details>
+    <summary>Event specification: Overlay lifecycle events (logic_group_matrix_overlay)</summary>
+
+    ### Inbound activation event structure
+    - `event_type`: `logic_group_matrix_overlay`
+    - `action`: `activate`
+    - `overlay_type`: `playlist_picker`
+    - `device_id`: Target wall controller device ID.
+
+    ### Outbound lifecycle event structure
+    - `event_type`: `logic_group_matrix_overlay`
+    - `action`: `buffering`, `playing`, `timeout`, or `deactivate`.
+    - `overlay_type`: `playlist_picker`
+    - `device_id`: Target wall controller device ID.
+    - `playlist`: Name of selected playlist (emitted with `buffering` and `playing`).
+
+    ### Example: Dispatching overlay activation
+    ```yaml
+    action: homeassistant.fire_event
+    data:
+      event_type: logic_group_matrix_overlay
+      event_data:
+        action: activate
+        overlay_type: playlist_picker
+        device_id: "<your_matrix_device_id>"
+    ```
+    </details>
+  domain: automation
+  homeassistant:
+    min_version: "2026.3.0"
+
+  #-----------------------------------------------------------#
+  #      Inputs
+  #-----------------------------------------------------------#
+  input:
+    #--- Section: Devices --------------#
+    section_devices:
+      name: Devices
+      icon: mdi:remote
+      description: Target Logic Group Matrix wall switches for this playlist picker.
+      collapsed: false
+      input:
+        input_zwave_devices:
+          name: Logic Group Matrix devices
+          description: Select one or more target wall switch devices to bind to this playlist picker. Acts as a device filter when multiple playlist pickers exist in the house (leave empty to respond to any switch).
+          default: []
+          selector:
+            device:
+              multiple: true
+              integration: zwave_js
+              manufacturer: Logic Group
+
+    #--- Section: Overlays --------------#
+    section_overlays:
+      name: Overlays
+      icon: mdi:layers-outline
+      description: Overlay registration and LED brightness controls.
+      collapsed: true
+      input:
+
+        input_overlay_brightness:
+          name: Overlay LED brightness (%)
+          description: LED brightness percentage for all buttons while the playlist picker is active.
+          default: 80
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_inactivity_timeout_minutes:
+          name: Inactivity reset timeout (minutes)
+          description: Minutes of continuous media player inactivity (paused, idle, off) before resetting the active playlist helper.
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 60
+              step: 1
+              unit_of_measurement: min
+              mode: slider
+
+    #--- Section: Dismissal --------------#
+    section_dismiss:
+      name: Dismissal
+      icon: mdi:close-circle-outline
+      description: Automatic timeout and manual gesture dismissal controls.
+      collapsed: true
+      input:
+        input_dismiss_timeout_enable:
+          name: Enable automatic timeout
+          description: Automatically close the overlay after a period of inactivity.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_timeout:
+          name: Inactivity timeout (seconds)
+          description: Number of seconds before the overlay automatically closes if no button is pressed.
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 300
+              step: 5
+              unit_of_measurement: s
+              mode: slider
+
+        input_dismiss_manual_enable:
+          name: Enable manual dismiss
+          description: Allow closing the overlay manually before the timeout expires.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_gestures:
+          name: Dismiss gesture
+          description: Select which gesture(s) trigger an immediate manual dismissal.
+          default: hold
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Button hold (Press and hold 0.5s)"
+                  value: hold
+                - label: "Double click"
+                  value: double_press
+                - label: "Both button hold and double click"
+                  value: both
+                - label: "Disabled (Timeout only)"
+                  value: disabled
+
+        input_dismiss_buttons:
+          name: Dismiss buttons
+          description: Select which physical buttons can dismiss the overlay (leave empty or select all for any button).
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+    #--- Section: Playback --------------#
+    section_media_player:
+      name: Playback
+      icon: mdi:speaker
+      description: Target media player and playback options.
+      collapsed: false
+      input:
+        input_target_media_player:
+          name: Target media player
+          description: Media player entity to play music on and monitor for stop events.
+          selector:
+            entity:
+              domain: media_player
+        input_default_volume:
+          name: Default startup volume (%)
+          description: Default volume percentage applied when starting media.
+          default: 20
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+        input_preserve_active_volume:
+          name: Preserve volume if already playing
+          description: If the target media player is already playing music, retain its current volume instead of applying startup volume.
+          default: false
+          selector:
+            boolean: {}
+        input_unjoin_on_start:
+          name: Unjoin speaker before playing
+          description: If speaker is part of a multi-room group, remove it before playing.
+          default: false
+          selector:
+            boolean: {}
+        input_active_playlist_helper:
+          name: Active playlist helper (Optional)
+          description: Optional input_text helper to store the active playlist name for status LED templates.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: input_text
+
+    #--- Section: Playlist 1 (Button 1 - Top left) --------------#
+    section_playlist_1:
+      name: Playlist 1 (Button 1 - Top left)
+      icon: mdi:numeric-1-box-outline
+      description: Configuration for button 1 (top left).
+      collapsed: true
+      input:
+        input_playlist_1_enable:
+          name: Enable playlist 1
+          description: Enable or disable playlist 1.
+          default: true
+          selector:
+            boolean: {}
+        input_playlist_1_name:
+          name: Playlist 1 title
+          description: Name of playlist 1 (saved to helper if configured).
+          default: "Playlist 1"
+          selector:
+            text: {}
+        input_playlist_1_color:
+          name: Playlist 1 color
+          description: Indicator color for button 1 during picker selection.
+          default:
+            active_choice: Preset
+            Preset: "green"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                RGB:
+                  selector:
+                    color_rgb: {}
+        input_playlist_1_media:
+          name: Playlist 1 media
+          description: Select playlist, album, or station to play.
+          default: {}
+          selector:
+            media: {}
+        input_playlist_1_shuffle:
+          name: Playlist 1 shuffle
+          description: Enable shuffle for playlist 1.
+          default: true
+          selector:
+            boolean: {}
+        input_playlist_1_repeat:
+          name: Playlist 1 repeat mode
+          description: Select repeat mode for playlist 1.
+          default: all
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Repeat all"
+                  value: "all"
+                - label: "Repeat one track"
+                  value: "one"
+                - label: "Repeat off"
+                  value: "off"
+        input_playlist_1_volume:
+          name: Playlist 1 specific volume (%)
+          description: Specific startup volume (0 = use default startup volume).
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    #--- Section: Playlist 2 (Button 2 - Top right) --------------#
+    section_playlist_2:
+      name: Playlist 2 (Button 2 - Top right)
+      icon: mdi:numeric-2-box-outline
+      description: Configuration for button 2 (top right).
+      collapsed: true
+      input:
+        input_playlist_2_enable:
+          name: Enable playlist 2
+          description: Enable or disable playlist 2.
+          default: true
+          selector:
+            boolean: {}
+        input_playlist_2_name:
+          name: Playlist 2 title
+          description: Name of playlist 2 (saved to helper if configured).
+          default: "Playlist 2"
+          selector:
+            text: {}
+        input_playlist_2_color:
+          name: Playlist 2 color
+          description: Indicator color for button 2 during picker selection.
+          default:
+            active_choice: Preset
+            Preset: "orange"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                RGB:
+                  selector:
+                    color_rgb: {}
+        input_playlist_2_media:
+          name: Playlist 2 media
+          description: Select playlist, album, or station to play.
+          default: {}
+          selector:
+            media: {}
+        input_playlist_2_shuffle:
+          name: Playlist 2 shuffle
+          description: Enable shuffle for playlist 2.
+          default: true
+          selector:
+            boolean: {}
+        input_playlist_2_repeat:
+          name: Playlist 2 repeat mode
+          description: Select repeat mode for playlist 2.
+          default: all
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Repeat all"
+                  value: "all"
+                - label: "Repeat one track"
+                  value: "one"
+                - label: "Repeat off"
+                  value: "off"
+        input_playlist_2_volume:
+          name: Playlist 2 specific volume (%)
+          description: Specific startup volume (0 = use default startup volume).
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    #--- Section: Playlist 3 (Button 3 - Bottom left) --------------#
+    section_playlist_3:
+      name: Playlist 3 (Button 3 - Bottom left)
+      icon: mdi:numeric-3-box-outline
+      description: Configuration for button 3 (bottom left).
+      collapsed: true
+      input:
+        input_playlist_3_enable:
+          name: Enable playlist 3
+          description: Enable or disable playlist 3.
+          default: true
+          selector:
+            boolean: {}
+        input_playlist_3_name:
+          name: Playlist 3 title
+          description: Name of playlist 3 (saved to helper if configured).
+          default: "Playlist 3"
+          selector:
+            text: {}
+        input_playlist_3_color:
+          name: Playlist 3 color
+          description: Indicator color for button 3 during picker selection.
+          default:
+            active_choice: Preset
+            Preset: "blue"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                RGB:
+                  selector:
+                    color_rgb: {}
+        input_playlist_3_media:
+          name: Playlist 3 media
+          description: Select playlist, album, or station to play.
+          default: {}
+          selector:
+            media: {}
+        input_playlist_3_shuffle:
+          name: Playlist 3 shuffle
+          description: Enable shuffle for playlist 3.
+          default: true
+          selector:
+            boolean: {}
+        input_playlist_3_repeat:
+          name: Playlist 3 repeat mode
+          description: Select repeat mode for playlist 3.
+          default: all
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Repeat all"
+                  value: "all"
+                - label: "Repeat one track"
+                  value: "one"
+                - label: "Repeat off"
+                  value: "off"
+        input_playlist_3_volume:
+          name: Playlist 3 specific volume (%)
+          description: Specific startup volume (0 = use default startup volume).
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    #--- Section: Playlist 4 (Button 4 - Bottom right) --------------#
+    section_playlist_4:
+      name: Playlist 4 (Button 4 - Bottom right)
+      icon: mdi:numeric-4-box-outline
+      description: Configuration for button 4 (bottom right).
+      collapsed: true
+      input:
+        input_playlist_4_enable:
+          name: Enable playlist 4
+          description: Enable or disable playlist 4.
+          default: true
+          selector:
+            boolean: {}
+        input_playlist_4_name:
+          name: Playlist 4 title
+          description: Name of playlist 4 (saved to helper if configured).
+          default: "Playlist 4"
+          selector:
+            text: {}
+        input_playlist_4_color:
+          name: Playlist 4 color
+          description: Indicator color for button 4 during picker selection.
+          default:
+            active_choice: Preset
+            Preset: "magenta"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                RGB:
+                  selector:
+                    color_rgb: {}
+        input_playlist_4_media:
+          name: Playlist 4 media
+          description: Select playlist, album, or station to play.
+          default: {}
+          selector:
+            media: {}
+        input_playlist_4_shuffle:
+          name: Playlist 4 shuffle
+          description: Enable shuffle for playlist 4.
+          default: true
+          selector:
+            boolean: {}
+        input_playlist_4_repeat:
+          name: Playlist 4 repeat mode
+          description: Select repeat mode for playlist 4.
+          default: all
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Repeat all"
+                  value: "all"
+                - label: "Repeat one track"
+                  value: "one"
+                - label: "Repeat off"
+                  value: "off"
+        input_playlist_4_volume:
+          name: Playlist 4 specific volume (%)
+          description: Specific startup volume (0 = use default startup volume).
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    #--- Section: Advanced --------------#
+    section_advanced:
+      name: Advanced
+      icon: mdi:cog-outline
+      description: Advanced overlay configuration and registry options.
+      collapsed: true
+      input:
+
+        input_overlay_type:
+          name: Overlay type identifier
+          description: "Unique identifier for this overlay type (default: playlist_picker). Used to match overlay activation events and active overlays registry."
+          default: "playlist_picker"
+          selector:
+            text: {}
+
+    #--- Section: Debugging --------------#
+    section_debugging:
+      name: Debugging
+      icon: mdi:bug-outline
+      description: Options for troubleshooting and debug logging in Home Assistant.
+      collapsed: true
+      input:
+        input_debug_enable:
+          name: Enable debugging
+          description: Write detailed diagnostic logs to the Home Assistant system log.
+          default: false
+          selector:
+            boolean: {}
+
+#-----------------------------------------------------------#
+#      Automation Execution & Mode
+#-----------------------------------------------------------#
+mode: parallel
+max: 10
+max_exceeded: silent
+
+trace:
+  stored_traces: 20
+
+#-----------------------------------------------------------#
+#      Trigger Variables
+#-----------------------------------------------------------#
+trigger_variables:
+  config_zwave_devices:              !input input_zwave_devices
+  config_overlay_brightness:         !input input_overlay_brightness
+  config_dismiss_timeout_enable:     !input input_dismiss_timeout_enable
+  config_dismiss_timeout:            !input input_dismiss_timeout
+  config_dismiss_manual_enable:      !input input_dismiss_manual_enable
+  config_dismiss_gestures:           !input input_dismiss_gestures
+  config_dismiss_buttons:            !input input_dismiss_buttons
+  config_inactivity_timeout_minutes: !input input_inactivity_timeout_minutes
+  config_target_media_player:        !input input_target_media_player
+  config_default_volume:             !input input_default_volume
+  config_preserve_active_volume:     !input input_preserve_active_volume
+  config_unjoin_on_start:            !input input_unjoin_on_start
+  config_active_playlist_helper:     !input input_active_playlist_helper
+  config_playlist_1_enable:          !input input_playlist_1_enable
+  config_playlist_1_name:            !input input_playlist_1_name
+  config_playlist_1_color:           !input input_playlist_1_color
+  config_playlist_1_media:           !input input_playlist_1_media
+  config_playlist_1_shuffle:         !input input_playlist_1_shuffle
+  config_playlist_1_repeat:          !input input_playlist_1_repeat
+  config_playlist_1_volume:          !input input_playlist_1_volume
+  config_playlist_2_enable:          !input input_playlist_2_enable
+  config_playlist_2_name:            !input input_playlist_2_name
+  config_playlist_2_color:           !input input_playlist_2_color
+  config_playlist_2_media:           !input input_playlist_2_media
+  config_playlist_2_shuffle:         !input input_playlist_2_shuffle
+  config_playlist_2_repeat:          !input input_playlist_2_repeat
+  config_playlist_2_volume:          !input input_playlist_2_volume
+  config_playlist_3_enable:          !input input_playlist_3_enable
+  config_playlist_3_name:            !input input_playlist_3_name
+  config_playlist_3_color:           !input input_playlist_3_color
+  config_playlist_3_media:           !input input_playlist_3_media
+  config_playlist_3_shuffle:         !input input_playlist_3_shuffle
+  config_playlist_3_repeat:          !input input_playlist_3_repeat
+  config_playlist_3_volume:          !input input_playlist_3_volume
+  config_playlist_4_enable:          !input input_playlist_4_enable
+  config_playlist_4_name:            !input input_playlist_4_name
+  config_playlist_4_color:           !input input_playlist_4_color
+  config_playlist_4_media:           !input input_playlist_4_media
+  config_playlist_4_shuffle:         !input input_playlist_4_shuffle
+  config_playlist_4_repeat:          !input input_playlist_4_repeat
+  config_playlist_4_volume:          !input input_playlist_4_volume
+  config_overlay_type:               !input input_overlay_type
+  config_debug_enable:               !input input_debug_enable
+
+#-----------------------------------------------------------#
+#      Triggers
+#-----------------------------------------------------------#
+triggers:
+  - alias: "Event: Overlay activate event received"
+    trigger: event
+    event_type: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: !input input_overlay_type
+    id: trigger_overlay_activate
+  - alias: "Media: Continuous inactivity timeout on target media player"
+    trigger: state
+    entity_id: !input input_target_media_player
+    to:
+      - paused
+      - idle
+      - "off"
+      - standby
+    for:
+      minutes: !input input_inactivity_timeout_minutes
+    id: trigger_media_inactivity_timeout
+
+#-----------------------------------------------------------#
+#      Variables
+#-----------------------------------------------------------#
+variables:
+  is_system_lifecycle_trigger: >-
+    {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  debug_logger: "logic_group_matrix_overlay_playlist_picker.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
+  target_device_id: >-
+    {% if trigger is defined and trigger is not none and trigger.platform == 'event' and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
+      {{ trigger.event.data.device_id }}
+    {% elif config_zwave_devices is defined and config_zwave_devices is iterable and config_zwave_devices | count > 0 %}
+      {{ config_zwave_devices | first }}
+    {% else %}
+      ""
+    {% endif %}
+
+#-----------------------------------------------------------#
+#      Conditions
+#-----------------------------------------------------------#
+conditions:
+  - alias: "Logic: Accept system recovery triggers or verify device availability"
+    or:
+      - alias: "Verify: Triggered by system lifecycle for state cleanup and recovery"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+      - alias: "Verify: Trigger is media inactivity timeout"
+        and:
+          - alias: "Verify: Trigger ID is media inactivity timeout"
+            condition: trigger
+            id: trigger_media_inactivity_timeout
+          - alias: "Verify: Active playlist helper is populated"
+            condition: template
+            value_template: >-
+              {% set helper = config_active_playlist_helper | default('none', true) %}
+              {{ helper not in ['none', ''] and states(helper) not in ['unknown', 'unavailable', ''] }}
+      - alias: "Verify: Target device is ready and not locked by another overlay"
+        and:
+          - alias: "Verify: Trigger ID is overlay activate"
+            condition: trigger
+            id: trigger_overlay_activate
+          - alias: "Verify: Target device matches filter and is not already locked by an active overlay"
+            condition: template
+            value_template: >-
+              {% set configured_devices = config_zwave_devices | default([], true) %}
+              {% set is_device_matching = target_device_id != '' and (configured_devices | count == 0 or target_device_id in configured_devices or device_id(target_device_id) in configured_devices) %}
+              {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+              {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
+              {{ is_device_matching and target_device_id not in active_overlays }}
+
+#-----------------------------------------------------------#
+#      Actions
+#-----------------------------------------------------------#
+actions:
+  - alias: "Log: Configure debug logging level"
+    action: logger.set_level
+    enabled: !input input_debug_enable
+    data: "{{ {debug_logger: 'debug'} }}"
+
+  #--- Helper Reset and System Lifecycle Recovery ---#
+  - alias: "Logic: Handle system lifecycle cleanup or media inactivity timeout"
+    if:
+      - alias: "Verify: Trigger is system lifecycle or media inactivity timeout"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger or (trigger.id | default('')) == 'trigger_media_inactivity_timeout' }}"
+    then:
+      - alias: "Recovery: Release any active overlay lock on configured controllers"
+        if:
+          - alias: "Verify: System lifecycle trigger"
+            condition: template
+            value_template: "{{ is_system_lifecycle_trigger }}"
+        then:
+          - alias: "Repeat: Deactivate overlay if active (0-packet no-op when inactive)"
+            repeat:
+              for_each: >-
+                {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
+              sequence:
+                - alias: "Overlay: Deactivate overlay if active"
+                  action: logic_group_matrix.deactivate_overlay
+                  continue_on_error: true
+                  data:
+                    device_id: "{{ repeat.item }}"
+                    restore_status_leds: true
+                    fire_event: false
+      - alias: "Helper: Reset active playlist helper to empty if player is not playing"
+        if:
+          - alias: "Verify: Active playlist helper is configured, non-empty, and player is not currently playing"
+            condition: template
+            value_template: >-
+              {% set helper = config_active_playlist_helper | default('none', true) %}
+              {{ helper not in ['none', ''] and states(helper) not in ['unknown', 'unavailable', ''] and not is_state(config_target_media_player, 'playing') }}
+        then:
+          - alias: "Helper: Reset active playlist helper to empty"
+            action: input_text.set_value
+            target:
+              entity_id: "{{ config_active_playlist_helper }}"
+            data:
+              value: ""
+      - alias: "Stop: Complete system lifecycle recovery or timeout reset"
+        stop: "System lifecycle recovery or timeout reset completed"
+
+  #--- Phase 1: Activate Overlay & Illuminate Buttons ---#
+  - alias: "Variables: Resolve playlist configurations and colors"
+    variables:
+      resolved_playlist_colors: >-
+        {% set resolved = namespace(colors={}) %}
+        {% set playlist_color_inputs = {
+          '1': config_playlist_1_color,
+          '2': config_playlist_2_color,
+          '3': config_playlist_3_color,
+          '4': config_playlist_4_color
+        } %}
+        {% for button_index, color_configuration in playlist_color_inputs.items() %}
+          {% if color_configuration is mapping and color_configuration.active_choice is defined %}
+            {% if color_configuration.active_choice == 'Preset' %}
+              {% set resolved.colors = dict(resolved.colors, **{button_index: color_configuration.Preset | default('white')}) %}
+            {% elif color_configuration.active_choice == 'RGB' %}
+              {% set resolved.colors = dict(resolved.colors, **{button_index: color_configuration.RGB | default([255, 255, 255])}) %}
+            {% else %}
+              {% set resolved.colors = dict(resolved.colors, **{button_index: 'white'}) %}
+            {% endif %}
+          {% elif color_configuration is iterable and color_configuration is not string and color_configuration | count == 3 %}
+            {% set resolved.colors = dict(resolved.colors, **{button_index: color_configuration}) %}
+          {% else %}
+            {% set resolved.colors = dict(resolved.colors, **{button_index: color_configuration | default('white')}) %}
+          {% endif %}
+        {% endfor %}
+        {{ resolved.colors }}
+
+  - alias: "Log: Log overlay activation"
+    action: system_log.write
+    enabled: !input input_debug_enable
+    data:
+      level: debug
+      logger: "{{ debug_logger }}"
+      message: "[Overlay Activate] Illuminating all 4 buttons on device {{ target_device_id }}"
+
+  - alias: "Overlay: Atomically lock buttons and display playlist colors"
+    action: logic_group_matrix.activate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      overlay_type: "{{ config_overlay_type }}"
+      active_buttons:
+        - "1"
+        - "2"
+        - "3"
+        - "4"
+      brightness: "{{ config_overlay_brightness }}"
+      leds:
+        "1": "{{ resolved_playlist_colors['1'] if config_playlist_1_enable else 'off' }}"
+        "2": "{{ resolved_playlist_colors['2'] if config_playlist_2_enable else 'off' }}"
+        "3": "{{ resolved_playlist_colors['3'] if config_playlist_3_enable else 'off' }}"
+        "4": "{{ resolved_playlist_colors['4'] if config_playlist_4_enable else 'off' }}"
+      failsafe_timeout: "{{ (config_dismiss_timeout | int(30) + 30) if config_dismiss_timeout_enable else 300 }}"
+      fire_event: false
+
+  #--- Phase 2: Wait for User Button Selection ---#
+  - alias: "Repeat: Await valid selection, dismiss gesture, cancel, or timeout"
+    repeat:
+      sequence:
+        - alias: "Wait: Await button press, cancellation, or selection timeout"
+          wait_for_trigger:
+            - alias: "Event: Z-Wave single button press (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 0
+              id: trigger_button_pressed
+            - alias: "Event: Z-Wave single button press (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyPressed
+              id: trigger_button_pressed
+            - alias: "Event: Z-Wave button double press (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 3
+              id: trigger_button_double_pressed
+            - alias: "Event: Z-Wave button double press (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyPressed2x
+              id: trigger_button_double_pressed
+            - alias: "Event: Z-Wave button hold (numeric)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: 2
+              id: trigger_button_held
+            - alias: "Event: Z-Wave button hold (string)"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+                value: KeyHeldDown
+              id: trigger_button_held
+            - alias: "Event: Overlay deactivate or cancel event received"
+              trigger: event
+              event_type: logic_group_matrix_overlay
+              event_data:
+                action: deactivate
+                device_id: "{{ target_device_id }}"
+              id: trigger_overlay_cancelled
+          timeout:
+            seconds: "{{ config_dismiss_timeout if config_dismiss_timeout_enable else 86400 }}"
+          continue_on_timeout: true
+      until:
+        - alias: "Verify: Selection, valid dismiss gesture, cancel, or timeout received"
+          condition: template
+          value_template: >-
+            {% if wait.trigger is none or repeat.index >= 10 %}
+              {{ true }}
+            {% elif wait.trigger.id in ['trigger_overlay_cancelled', 'trigger_button_pressed', 'trigger_button_double_pressed'] %}
+              {{ true }}
+            {% elif wait.trigger.id == 'trigger_button_held' %}
+              {% if not config_dismiss_manual_enable or config_dismiss_gestures not in ['hold', 'both'] %}
+                {{ false }}
+              {% else %}
+                {% set clicked_button_key = ((wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0)) | string %}
+                {{ (config_dismiss_buttons | count == 0) or (clicked_button_key in (config_dismiss_buttons | map('string') | list)) }}
+              {% endif %}
+            {% else %}
+              {{ false }}
+            {% endif %}
+
+  #--- Phase 3: Evaluate User Selection or Timeout ---#
+  - alias: "Choose: Handle user selection, dismissal, or timeout"
+    choose:
+      # =======================================================================
+      # TIMEOUT OR CANCEL: No button pressed or cancelled
+      # =======================================================================
+      - alias: "Selection timed out or cancelled"
+        conditions:
+          - alias: "Verify: Wait timed out or cancelled"
+            condition: template
+            value_template: "{{ wait.trigger is none or wait.trigger.id | default('') in ['trigger_overlay_cancelled', ''] }}"
+        sequence:
+          - alias: "Log: Log selection timeout or cancellation"
+            action: system_log.write
+            enabled: !input input_debug_enable
+            data:
+              level: debug
+              logger: "{{ debug_logger }}"
+              message: "[Context] Picker ended without selection on device {{ target_device_id }}"
+          - alias: "Overlay: Deactivate lock and restore status LEDs"
+            action: logic_group_matrix.deactivate_overlay
+            continue_on_error: true
+            data:
+              device_id: "{{ target_device_id }}"
+              restore_status_leds: true
+              event_action: "{{ 'timeout' if wait.trigger is none else 'deactivate' }}"
+              fire_event: true
+          - alias: "Stop: Conclude automation after timeout or cancellation"
+            stop: "Picker concluded without user selection"
+
+      # =======================================================================
+      # MANUAL DISMISS GESTURE
+      # =======================================================================
+      - alias: "Manual dismiss gesture received"
+        conditions:
+          - alias: "Verify: Manual dismiss enabled and gesture matched on allowed button"
+            condition: template
+            value_template: >-
+              {% if not config_dismiss_manual_enable or wait.trigger is none %}
+                false
+              {% else %}
+                {% set clicked_button_key = ((wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0)) | string %}
+                {% set is_button_allowed = (config_dismiss_buttons | count == 0) or (clicked_button_key in (config_dismiss_buttons | map('string') | list)) %}
+                {% set is_hold_match = (wait.trigger.id == 'trigger_button_held' and config_dismiss_gestures in ['hold', 'both']) %}
+                {% set is_double_match = (wait.trigger.id == 'trigger_button_double_pressed' and config_dismiss_gestures in ['double_press', 'both']) %}
+                {{ is_button_allowed and (is_hold_match or is_double_match) }}
+              {% endif %}
+        sequence:
+          - alias: "Log: Log manual dismiss"
+            action: system_log.write
+            enabled: !input input_debug_enable
+            data:
+              level: debug
+              logger: "{{ debug_logger }}"
+              message: "[Manual Dismiss] Picker dismissed immediately on device {{ target_device_id }}"
+          - alias: "Overlay: Deactivate lock and restore status LEDs"
+            action: logic_group_matrix.deactivate_overlay
+            continue_on_error: true
+            data:
+              device_id: "{{ target_device_id }}"
+              restore_status_leds: true
+              event_action: deactivate
+              fire_event: true
+          - alias: "Stop: Conclude automation after manual dismissal"
+            stop: "Picker concluded by user manual dismissal"
+
+      # =======================================================================
+      # BUTTON PRESSED: User pressed button 1, 2, 3, or 4
+      # =======================================================================
+      - alias: "Button pressed"
+        conditions:
+          - alias: "Verify: Button event received from target device"
+            condition: template
+            value_template: "{{ wait.trigger is not none and wait.trigger.id in ['trigger_button_pressed', 'trigger_button_double_pressed'] }}"
+        sequence:
+          - alias: "Variables: Resolve selected button endpoint and value"
+            variables:
+              chosen_button: "{{ (wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0) }}"
+              chosen_value: "{{ wait.trigger.event.data.value | default('') }}"
+              is_valid_press: "{{ chosen_value in ['KeyPressed', 0, '0', 'KeyPressed2x', 3, '3'] }}"
+              selected_playlist_name: >-
+                {% if chosen_button == 1 and config_playlist_1_enable %}
+                  {{ config_playlist_1_name }}
+                {% elif chosen_button == 2 and config_playlist_2_enable %}
+                  {{ config_playlist_2_name }}
+                {% elif chosen_button == 3 and config_playlist_3_enable %}
+                  {{ config_playlist_3_name }}
+                {% elif chosen_button == 4 and config_playlist_4_enable %}
+                  {{ config_playlist_4_name }}
+                {% else %}
+                  unknown
+                {% endif %}
+              selected_playlist_color: >-
+                {% if chosen_button in [1, 2, 3, 4] %}
+                  {{ resolved_playlist_colors[chosen_button | string] }}
+                {% else %}
+                  white
+                {% endif %}
+              selected_playlist_shuffle: >-
+                {% if chosen_button == 1 %}
+                  {{ config_playlist_1_shuffle | bool(false) }}
+                {% elif chosen_button == 2 %}
+                  {{ config_playlist_2_shuffle | bool(false) }}
+                {% elif chosen_button == 3 %}
+                  {{ config_playlist_3_shuffle | bool(false) }}
+                {% elif chosen_button == 4 %}
+                  {{ config_playlist_4_shuffle | bool(false) }}
+                {% else %}
+                  false
+                {% endif %}
+              selected_playlist_repeat: >-
+                {% if chosen_button == 1 %}
+                  {{ config_playlist_1_repeat | default('all', true) }}
+                {% elif chosen_button == 2 %}
+                  {{ config_playlist_2_repeat | default('all', true) }}
+                {% elif chosen_button == 3 %}
+                  {{ config_playlist_3_repeat | default('all', true) }}
+                {% elif chosen_button == 4 %}
+                  {{ config_playlist_4_repeat | default('all', true) }}
+                {% else %}
+                  all
+                {% endif %}
+              target_volume_level: >-
+                {% set raw_volume = config_default_volume | int(25) %}
+                {% if chosen_button == 1 and (config_playlist_1_volume | int(0)) > 0 %}
+                  {% set raw_volume = config_playlist_1_volume | int(25) %}
+                {% elif chosen_button == 2 and (config_playlist_2_volume | int(0)) > 0 %}
+                  {% set raw_volume = config_playlist_2_volume | int(25) %}
+                {% elif chosen_button == 3 and (config_playlist_3_volume | int(0)) > 0 %}
+                  {% set raw_volume = config_playlist_3_volume | int(25) %}
+                {% elif chosen_button == 4 and (config_playlist_4_volume | int(0)) > 0 %}
+                  {% set raw_volume = config_playlist_4_volume | int(25) %}
+                {% endif %}
+                {{ (raw_volume / 100.0) | round(2) }}
+              is_already_playing: "{{ is_state(config_target_media_player, 'playing') }}"
+              should_set_volume: "{{ not (config_preserve_active_volume | bool(false) and is_already_playing) }}"
+
+          - alias: "Logic: Verify pressed button corresponds to an enabled playlist"
+            if:
+              - alias: "Verify: Selected playlist is valid and enabled"
+                condition: template
+                value_template: "{{ (is_valid_press | bool(false)) and selected_playlist_name != 'unknown' }}"
+            then:
+              # 1. Dispatch buffering event with all 4 buttons locked
+              - alias: "Event: Dispatch buffering event"
+                event: logic_group_matrix_overlay
+                event_data:
+                  action: buffering
+                  device_id: "{{ target_device_id }}"
+                  overlay_type: "{{ config_overlay_type }}"
+                  active_buttons:
+                    - "1"
+                    - "2"
+                    - "3"
+                    - "4"
+                  playlist: "{{ selected_playlist_name }}"
+
+              # 2. Run LED blink feedback in parallel with media preparation and playback
+              - alias: "Parallel: Blink selected button LED and start media playback simultaneously"
+                parallel:
+                  - alias: "Overlay: Blink selected button LED during buffering"
+                    action: logic_group_matrix.update_overlay
+                    continue_on_error: true
+                    data:
+                      device_id: "{{ target_device_id }}"
+                      brightness: "{{ config_overlay_brightness }}"
+                      leds:
+                        "1":
+                          color: "{{ selected_playlist_color if chosen_button == 1 else 'off' }}"
+                          blink: "{{ chosen_button == 1 }}"
+                        "2":
+                          color: "{{ selected_playlist_color if chosen_button == 2 else 'off' }}"
+                          blink: "{{ chosen_button == 2 }}"
+                        "3":
+                          color: "{{ selected_playlist_color if chosen_button == 3 else 'off' }}"
+                          blink: "{{ chosen_button == 3 }}"
+                        "4":
+                          color: "{{ selected_playlist_color if chosen_button == 4 else 'off' }}"
+                          blink: "{{ chosen_button == 4 }}"
+
+                  - alias: "Logic: Prepare media player and start selected playlist"
+                    sequence:
+                      # Unjoin target media player if active in a group
+                      - alias: "Media: Conditionally unjoin media player from active group"
+                        if:
+                          - alias: "Verify: Unjoin is enabled and player is in a multi-speaker group"
+                            condition: template
+                            value_template: >-
+                              {% set members = state_attr(config_target_media_player, 'group_members') | default([], true) %}
+                              {{ config_unjoin_on_start and members | count > 1 }}
+                        then:
+                          - alias: "Media: Execute unjoin on target media player"
+                            action: media_player.unjoin
+                            continue_on_error: true
+                            target:
+                              entity_id: "{{ config_target_media_player }}"
+
+                      # Configure startup volume if not preserving active volume
+                      - alias: "Logic: Set initial playback volume if applicable"
+                        if:
+                          - alias: "Verify: Initial volume should be applied"
+                            condition: template
+                            value_template: "{{ should_set_volume | bool(false) }}"
+                        then:
+                          - alias: "Media: Set initial playback volume"
+                            action: media_player.volume_set
+                            continue_on_error: true
+                            target:
+                              entity_id: "{{ config_target_media_player }}"
+                            data:
+                              volume_level: "{{ target_volume_level }}"
+
+                      # Execute media playback for selected playlist
+                      - alias: "Logic: Execute media playback for selected playlist"
+                        choose:
+                          # Playlist 1
+                          - alias: "Play playlist 1"
+                            conditions:
+                              - alias: "Verify: Button 1 chosen"
+                                condition: template
+                                value_template: "{{ chosen_button == 1 }}"
+                            sequence:
+                              - alias: "Media: Start playback of playlist 1"
+                                action: media_player.play_media
+                                continue_on_error: true
+                                target:
+                                  entity_id: "{{ config_target_media_player }}"
+                                data:
+                                  media: !input input_playlist_1_media
+                                  enqueue: replace
+
+                          # Playlist 2
+                          - alias: "Play playlist 2"
+                            conditions:
+                              - alias: "Verify: Button 2 chosen"
+                                condition: template
+                                value_template: "{{ chosen_button == 2 }}"
+                            sequence:
+                              - alias: "Media: Start playback of playlist 2"
+                                action: media_player.play_media
+                                continue_on_error: true
+                                target:
+                                  entity_id: "{{ config_target_media_player }}"
+                                data:
+                                  media: !input input_playlist_2_media
+                                  enqueue: replace
+
+                          # Playlist 3
+                          - alias: "Play playlist 3"
+                            conditions:
+                              - alias: "Verify: Button 3 chosen"
+                                condition: template
+                                value_template: "{{ chosen_button == 3 }}"
+                            sequence:
+                              - alias: "Media: Start playback of playlist 3"
+                                action: media_player.play_media
+                                continue_on_error: true
+                                target:
+                                  entity_id: "{{ config_target_media_player }}"
+                                data:
+                                  media: !input input_playlist_3_media
+                                  enqueue: replace
+
+                          # Playlist 4
+                          - alias: "Play playlist 4"
+                            conditions:
+                              - alias: "Verify: Button 4 chosen"
+                                condition: template
+                                value_template: "{{ chosen_button == 4 }}"
+                            sequence:
+                              - alias: "Media: Start playback of playlist 4"
+                                action: media_player.play_media
+                                continue_on_error: true
+                                target:
+                                  entity_id: "{{ config_target_media_player }}"
+                                data:
+                                  media: !input input_playlist_4_media
+                                  enqueue: replace
+                        default: []
+
+              # 7. Wait for media player to confirm playing (up to 12s)
+              - alias: "Wait: Wait for target media player to start playing"
+                wait_template: "{{ is_state(config_target_media_player, 'playing') }}"
+                timeout:
+                  seconds: 12
+                continue_on_timeout: true
+
+              # 8. Configure repeat and shuffle modes
+              - alias: "Logic: Configure playback modes"
+                if:
+                  - alias: "Verify: Target media player is playing"
+                    condition: template
+                    value_template: "{{ is_state(config_target_media_player, 'playing') }}"
+                then:
+                  - alias: "Media: Set playback repeat mode"
+                    action: media_player.repeat_set
+                    continue_on_error: true
+                    target:
+                      entity_id: "{{ config_target_media_player }}"
+                    data:
+                      repeat: "{{ selected_playlist_repeat }}"
+                  - alias: "Media: Configure playback shuffle mode"
+                    action: media_player.shuffle_set
+                    continue_on_error: true
+                    target:
+                      entity_id: "{{ config_target_media_player }}"
+                    data:
+                      shuffle: "{{ selected_playlist_shuffle | bool(false) }}"
+
+              # 9. Update active playlist helper once playback is confirmed
+              - alias: "Helper: Set active playlist name in helper"
+                if:
+                  - alias: "Verify: Active playlist helper is configured and media player is playing"
+                    condition: template
+                    value_template: "{{ (config_active_playlist_helper | default('none')) not in ['none', ''] and is_state(config_target_media_player, 'playing') }}"
+                then:
+                  - alias: "Text: Update active playlist helper value"
+                    action: input_text.set_value
+                    continue_on_error: true
+                    target:
+                      entity_id: "{{ config_active_playlist_helper }}"
+                    data:
+                      value: "{{ selected_playlist_name }}"
+
+              # 10. Deactivate overlay, restore status LEDs, and dispatch playing event atomically
+              - alias: "Overlay: Deactivate lock, restore status LEDs, and dispatch playing event"
+                action: logic_group_matrix.deactivate_overlay
+                continue_on_error: true
+                data:
+                  device_id: "{{ target_device_id }}"
+                  restore_status_leds: true
+                  event_action: playing
+                  event_data:
+                    playlist: "{{ selected_playlist_name }}"
+                  fire_event: true
+
+            else:
+              # Button was not an enabled playlist; simply cancel and deactivate in parallel
+              - alias: "Overlay: Deactivate lock and restore status LEDs on invalid selection"
+                action: logic_group_matrix.deactivate_overlay
+                continue_on_error: true
+                data:
+                  device_id: "{{ target_device_id }}"
+                  restore_status_leds: true
+                  event_action: deactivate
+                  fire_event: true
+    default:
+      - alias: "Overlay: Deactivate lock and restore status LEDs on default fallback exit"
+        action: logic_group_matrix.deactivate_overlay
+        continue_on_error: true
+        data:
+          device_id: "{{ target_device_id }}"
+          restore_status_leds: true
+          event_action: deactivate
+          fire_event: true

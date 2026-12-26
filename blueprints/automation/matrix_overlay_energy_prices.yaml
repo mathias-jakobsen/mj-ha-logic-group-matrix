@@ -1,0 +1,827 @@
+#-----------------------------------------------------------#
+#      Blueprint - Logic Group Matrix overlay - Energy prices
+#      Author: matjak
+#-----------------------------------------------------------#
+
+blueprint:
+  name: "Logic Group Matrix overlay - Energy prices"
+  author: matjak
+  source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_energy_prices.yaml
+  description: |
+    ## Summary
+    Visual energy price dashboard overlay for Logic Group Logic Group Matrix and ZDB5100 wall controllers that displays electricity spot prices for the current hour and the next 3 hours using color-coded LEDs. Activates on-demand via `logic_group_matrix_overlay`, locks buttons atomically, and restores permanent status LEDs immediately upon dismissal.
+
+    ## Key features
+    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Hourly electricity price analysis across 4 consecutive hours (buttons 1 to 4 represent T, T+1, T+2, T+3).
+    - Hybrid price classification combining relative daily price distribution with optional absolute price thresholds.
+    - Extreme day peak indicator and hardware-blinking for the day's lowest and highest price hours.
+    - Automatic midnight rollover into tomorrow's dataset when available.
+    - Single-call overlay activation (`logic_group_matrix.activate_overlay`) and instant shadow-cache restoration (`logic_group_matrix.deactivate_overlay`) with zero dark flash.
+
+    ## Requirements
+    - Home Assistant 2026.3.0 or newer.
+    - Logic Group Matrix custom integration (`logic_group_matrix`).
+    - Integration providing spot price attributes (such as `danish_energy_prices`).
+
+    ## Usage notes
+    - Assign to target Logic Group Matrix wall controllers and configure display duration and price thresholds.
+    - Ensure outputs are decoupled and Parameter 10 is set to 1 (via `logic_group_matrix.configure_device`).
+    <details>
+    <summary>Event specification: On-demand overlay activation (logic_group_matrix_overlay)</summary>
+
+    ### Inbound activation event structure
+    - `event_type`: `logic_group_matrix_overlay`
+    - `action`: `activate`
+    - `overlay_type`: `energy_prices` (configurable via `input_overlay_type`).
+    - `device_id`: Target wall controller device ID.
+
+    ### Example: Dispatching energy prices overlay activation
+    ```yaml
+    action: homeassistant.fire_event
+    data:
+      event_type: logic_group_matrix_overlay
+      event_data:
+        action: activate
+        overlay_type: energy_prices
+        device_id: "<your_matrix_device_id>"
+    ```
+    </details>
+  domain: automation
+  homeassistant:
+    min_version: "2026.3.0"
+
+  #-----------------------------------------------------------#
+  #      Inputs
+  #-----------------------------------------------------------#
+  input:
+    #--- Section: Devices --------------#
+    section_devices:
+      name: Devices
+      icon: mdi:remote
+      description: Target Logic Group Matrix wall switches for this overlay.
+      collapsed: false
+      input:
+        input_zwave_devices:
+          name: Logic Group Matrix devices
+          description: Select target Logic Group Matrix wall switches to display the energy prices overlay.
+          default: []
+          selector:
+            device:
+              multiple: true
+              integration: zwave_js
+              manufacturer: Logic Group
+
+    #--- Section: Overlays --------------#
+    section_overlays:
+      name: Overlays
+      icon: mdi:layers-outline
+      description: Overlay registration and LED brightness controls.
+      collapsed: true
+      input:
+
+        input_overlay_brightness:
+          name: Overlay LED brightness (%)
+          description: LED brightness percentage for buttons while the energy prices overlay is active.
+          default: 80
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    #--- Section: Dismissal --------------#
+    section_dismiss:
+      name: Dismissal
+      icon: mdi:close-circle-outline
+      description: Automatic timeout and manual gesture dismissal controls.
+      collapsed: true
+      input:
+        input_dismiss_timeout_enable:
+          name: Enable automatic timeout
+          description: Automatically close the overlay after a period of inactivity.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_timeout:
+          name: Inactivity timeout (seconds)
+          description: Number of seconds before the overlay automatically closes if no button is pressed.
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 300
+              step: 5
+              unit_of_measurement: s
+              mode: slider
+
+        input_dismiss_manual_enable:
+          name: Enable manual dismiss
+          description: Allow closing the overlay manually before the timeout expires.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_gestures:
+          name: Dismiss gesture
+          description: Select which gesture(s) trigger an immediate manual dismissal.
+          default: any_press
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Any button press (single, double, or hold)"
+                  value: any_press
+                - label: "Button hold (press and hold 0.5s)"
+                  value: hold
+                - label: "Double click"
+                  value: double_press
+                - label: "Both button hold and double click"
+                  value: both
+                - label: "Disabled (timeout only)"
+                  value: disabled
+
+        input_dismiss_buttons:
+          name: Dismiss buttons
+          description: Select which physical buttons can dismiss the overlay (leave empty or select all for any button).
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4" 
+
+    #--- Section: Energy Prices --------------#
+    section_energy:
+      name: Energy prices
+      icon: mdi:flash
+      description: Price tier thresholds, indicators, and color configuration.
+      collapsed: false
+      input:
+        input_energy_sensor:
+          name: Energy price sensor
+          description: Entity providing electricity spot prices and daily statistics (typically sensor.danish_energy_prices_current_price).
+          default: sensor.danish_energy_prices_current_price
+          selector:
+            entity:
+              filter:
+                domain: sensor
+
+        input_threshold_low_ratio:
+          name: Low price threshold ratio
+          description: Maximum price ratio (0.0 to 1.0) compared to the daily price span to classify as cheap/green.
+          default: 0.33
+          selector:
+            number:
+              min: 0.05
+              max: 0.95
+              step: 0.01
+              mode: slider
+
+        input_threshold_high_ratio:
+          name: High price threshold ratio
+          description: Minimum price ratio (0.0 to 1.0) compared to the daily price span to classify as expensive/red.
+          default: 0.66
+          selector:
+            number:
+              min: 0.05
+              max: 0.95
+              step: 0.01
+              mode: slider
+
+        input_absolute_low_price:
+          name: Absolute low price threshold
+          description: Prices at or below this value are always classified as low/green regardless of the daily price span. Select Disabled, an entity helper, or a static numeric value.
+          default:
+            active_choice: Disabled
+            Disabled: true
+          selector:
+            choose:
+              choices:
+                Disabled:
+                  selector:
+                    constant:
+                      value: true
+                      label: Disabled
+                Entity:
+                  selector:
+                    entity:
+                      filter:
+                        - domain: input_number
+                        - domain: number
+                        - domain: sensor
+                Static:
+                  selector:
+                    number:
+                      min: -2.0
+                      max: 15.0
+                      step: 0.05
+                      unit_of_measurement: DKK/kWh
+                      mode: box
+
+        input_absolute_medium_price:
+          name: Absolute medium price threshold
+          description: Prices at or above this value are classified as at least medium/yellow (never green) regardless of the daily price span. Select Disabled, an entity helper, or a static numeric value.
+          default:
+            active_choice: Disabled
+            Disabled: true
+          selector:
+            choose:
+              choices:
+                Disabled:
+                  selector:
+                    constant:
+                      value: true
+                      label: Disabled
+                Entity:
+                  selector:
+                    entity:
+                      filter:
+                        - domain: input_number
+                        - domain: number
+                        - domain: sensor
+                Static:
+                  selector:
+                    number:
+                      min: -2.0
+                      max: 15.0
+                      step: 0.05
+                      unit_of_measurement: DKK/kWh
+                      mode: box
+
+        input_absolute_high_price:
+          name: Absolute high price threshold
+          description: Prices at or above this value are always classified as high/red regardless of the daily price span. When both the day's lowest and highest prices meet or exceed this threshold, the day's peak hour uses the extreme peak color.
+          default:
+            active_choice: Disabled
+            Disabled: true
+          selector:
+            choose:
+              choices:
+                Disabled:
+                  selector:
+                    constant:
+                      value: true
+                      label: Disabled
+                Entity:
+                  selector:
+                    entity:
+                      filter:
+                        - domain: input_number
+                        - domain: number
+                        - domain: sensor
+                Static:
+                  selector:
+                    number:
+                      min: -2.0
+                      max: 15.0
+                      step: 0.05
+                      unit_of_measurement: DKK/kWh
+                      mode: box
+
+        input_color_low:
+          name: Low price color
+          description: Indicator color for hours with cheap electricity.
+          default:
+            active_choice: Preset
+            Preset: "green"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Green"
+                          value: "green"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "White"
+                          value: "white"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_color_medium:
+          name: Medium price color
+          description: Indicator color for hours with average electricity prices.
+          default:
+            active_choice: Preset
+            Preset: "yellow"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "White"
+                          value: "white"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_color_high:
+          name: High price color
+          description: Indicator color for hours with expensive electricity.
+          default:
+            active_choice: Preset
+            Preset: "red"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Magenta"
+                          value: "magenta"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "White"
+                          value: "white"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_color_extreme:
+          name: Extreme peak price color
+          description: Extraordinary indicator color for the day's highest price hour when both the daily lowest and highest prices are at or above the absolute high price threshold.
+          default:
+            active_choice: Preset
+            Preset: "magenta"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Magenta"
+                          value: "magenta"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "White"
+                          value: "white"
+                        - label: "Red"
+                          value: "red"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_blink_lowest_price:
+          name: Blink on daily lowest price
+          description: Hardware blink button LED when an hour matches the day's lowest electricity price.
+          default: true
+          selector:
+            boolean: {}
+
+        input_blink_highest_price:
+          name: Blink on daily highest price
+          description: Hardware blink button LED when an hour matches the day's highest electricity price.
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Advanced -----------------------#
+    section_advanced:
+      name: Advanced
+      icon: mdi:cog-outline
+      description: Technical parameters and overlay type identifier for advanced integrations.
+      collapsed: true
+      input:
+
+        input_overlay_type:
+          name: Overlay type identifier
+          description: "Unique identifier for this overlay type (default: energy_prices). Used for active overlays registry and lifecycle events."
+          default: "energy_prices"
+          selector:
+            text: {}
+
+    #--- Section: Debugging --------------#
+    section_debugging:
+      name: Debugging
+      icon: mdi:bug-outline
+      description: Options for troubleshooting and debug logging in Home Assistant.
+      collapsed: true
+      input:
+        input_debug_enable:
+          name: Enable debugging
+          description: Write detailed diagnostic logs to the Home Assistant system log.
+          default: false
+          selector:
+            boolean: {}
+
+#-----------------------------------------------------------#
+#      Execution Configuration
+#-----------------------------------------------------------#
+mode: parallel
+max: 10
+max_exceeded: silent
+
+trace:
+  stored_traces: 20
+
+#-----------------------------------------------------------#
+#      Trigger Variables
+#-----------------------------------------------------------#
+trigger_variables:
+  config_zwave_devices:            !input input_zwave_devices
+  config_overlay_brightness:       !input input_overlay_brightness
+  config_dismiss_timeout_enable:   !input input_dismiss_timeout_enable
+  config_dismiss_timeout:          !input input_dismiss_timeout
+  config_dismiss_manual_enable:    !input input_dismiss_manual_enable
+  config_dismiss_gestures:         !input input_dismiss_gestures
+  config_dismiss_buttons:          !input input_dismiss_buttons
+  config_energy_sensor:            !input input_energy_sensor
+  config_threshold_low_ratio:      !input input_threshold_low_ratio
+  config_threshold_high_ratio:     !input input_threshold_high_ratio
+  config_absolute_low_price:       !input input_absolute_low_price
+  config_absolute_medium_price:    !input input_absolute_medium_price
+  config_absolute_high_price:      !input input_absolute_high_price
+  config_color_low:                !input input_color_low
+  config_color_medium:             !input input_color_medium
+  config_color_high:               !input input_color_high
+  config_color_extreme:            !input input_color_extreme
+  config_blink_lowest_price:       !input input_blink_lowest_price
+  config_blink_highest_price:      !input input_blink_highest_price
+  config_overlay_type:             !input input_overlay_type
+  config_debug_enable:             !input input_debug_enable
+
+#-----------------------------------------------------------#
+#      Triggers
+#-----------------------------------------------------------#
+triggers:
+  - alias: "Event: Overlay activate event received"
+    trigger: event
+    event_type: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: !input input_overlay_type
+    id: trigger_overlay_activate
+
+#-----------------------------------------------------------#
+#      Variables
+#-----------------------------------------------------------#
+variables:
+  is_system_lifecycle_trigger: >-
+    {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  target_device_id: >-
+    {% if trigger is defined and trigger is not none and trigger.platform == 'event' and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
+      {{ trigger.event.data.device_id }}
+    {% elif config_zwave_devices is defined and config_zwave_devices is iterable and config_zwave_devices | count > 0 %}
+      {{ config_zwave_devices | first }}
+    {% else %}
+      ""
+    {% endif %}
+
+#-----------------------------------------------------------#
+#      Conditions
+#-----------------------------------------------------------#
+conditions:
+  - alias: "Logic: Accept system recovery triggers or verify device availability"
+    or:
+      - alias: "Verify: Triggered by system lifecycle for state cleanup and recovery"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+      - alias: "Verify: Target device is ready and not locked by another overlay"
+        and:
+          - alias: "Verify: Target device matches configured filter"
+            condition: template
+            value_template: >-
+              {% set configured_devices = config_zwave_devices | default([], true) %}
+              {{ configured_devices | count == 0 or target_device_id in configured_devices or device_id(target_device_id) in configured_devices }}
+          - alias: "Verify: Target device is not already locked by an active overlay"
+            condition: template
+            value_template: >-
+              {% if target_device_id == '' %}
+                {{ false }}
+              {% else %}
+                {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
+                {{ target_device_id not in active_overlays }}
+              {% endif %}
+
+#-----------------------------------------------------------#
+#      Actions
+#-----------------------------------------------------------#
+actions:
+  #--- System Recovery Branch ---#
+  - alias: "Logic: System lifecycle cleanup and lock recovery"
+    if:
+      - alias: "Verify: Triggered by system lifecycle event"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+    then:
+      - alias: "Log: Configure debug logging level on lifecycle event"
+        action: logger.set_level
+        enabled: !input input_debug_enable
+        data: "{{ {'logic_group_matrix_overlay_energy_prices.' ~ (this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default'): 'debug'} }}"
+      - alias: "Repeat: Release any active overlay on configured controllers"
+        repeat:
+          for_each: >-
+            {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
+          sequence:
+            - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
+              action: logic_group_matrix.deactivate_overlay
+              continue_on_error: true
+              data:
+                device_id: "{{ repeat.item }}"
+                restore_status_leds: true
+                fire_event: false
+      - alias: "Stop: Complete system lifecycle recovery"
+        stop: "System lifecycle recovery completed"
+
+  #--- Step-level variables ---#
+  - alias: "Variables: Resolve energy pricing configuration and button LED states"
+    variables:
+      debug_logger: "logic_group_matrix_overlay_energy_prices.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
+      combined_button_configuration: >-
+        {% set resolved_color_low = config_color_low.Preset if (config_color_low is mapping and config_color_low.active_choice | default('') == 'Preset') else (config_color_low.RGB if (config_color_low is mapping and config_color_low.active_choice | default('') == 'RGB') else (config_color_low | default('green'))) %}
+        {% set resolved_color_medium = config_color_medium.Preset if (config_color_medium is mapping and config_color_medium.active_choice | default('') == 'Preset') else (config_color_medium.RGB if (config_color_medium is mapping and config_color_medium.active_choice | default('') == 'RGB') else (config_color_medium | default('yellow'))) %}
+        {% set resolved_color_high = config_color_high.Preset if (config_color_high is mapping and config_color_high.active_choice | default('') == 'Preset') else (config_color_high.RGB if (config_color_high is mapping and config_color_high.active_choice | default('') == 'RGB') else (config_color_high | default('red'))) %}
+        {% set resolved_color_extreme = config_color_extreme.Preset if (config_color_extreme is mapping and config_color_extreme.active_choice | default('') == 'Preset') else (config_color_extreme.RGB if (config_color_extreme is mapping and config_color_extreme.active_choice | default('') == 'RGB') else (config_color_extreme | default('magenta'))) %}
+
+        {% set absolute_low_price = none %}
+        {% if config_absolute_low_price is mapping %}
+          {% set low_choice = config_absolute_low_price.active_choice | default('Disabled') %}
+          {% if low_choice == 'Entity' %}
+            {% set low_entity_id = config_absolute_low_price.Entity | default('', true) | string | trim %}
+            {% if low_entity_id != '' and states(low_entity_id) | is_number %}
+              {% set absolute_low_price = states(low_entity_id) | float %}
+            {% endif %}
+          {% elif low_choice == 'Static' and config_absolute_low_price.Static is defined and config_absolute_low_price.Static | is_number %}
+            {% set absolute_low_price = config_absolute_low_price.Static | float %}
+          {% endif %}
+        {% elif config_absolute_low_price is number %}
+          {% set absolute_low_price = config_absolute_low_price | float %}
+        {% endif %}
+
+        {% set absolute_medium_price = none %}
+        {% if config_absolute_medium_price is mapping %}
+          {% set medium_choice = config_absolute_medium_price.active_choice | default('Disabled') %}
+          {% if medium_choice == 'Entity' %}
+            {% set medium_entity_id = config_absolute_medium_price.Entity | default('', true) | string | trim %}
+            {% if medium_entity_id != '' and states(medium_entity_id) | is_number %}
+              {% set absolute_medium_price = states(medium_entity_id) | float %}
+            {% endif %}
+          {% elif medium_choice == 'Static' and config_absolute_medium_price.Static is defined and config_absolute_medium_price.Static | is_number %}
+            {% set absolute_medium_price = config_absolute_medium_price.Static | float %}
+          {% endif %}
+        {% elif config_absolute_medium_price is number %}
+          {% set absolute_medium_price = config_absolute_medium_price | float %}
+        {% endif %}
+
+        {% set absolute_high_price = none %}
+        {% if config_absolute_high_price is mapping %}
+          {% set high_choice = config_absolute_high_price.active_choice | default('Disabled') %}
+          {% if high_choice == 'Entity' %}
+            {% set high_entity_id = config_absolute_high_price.Entity | default('', true) | string | trim %}
+            {% if high_entity_id != '' and states(high_entity_id) | is_number %}
+              {% set absolute_high_price = states(high_entity_id) | float %}
+            {% endif %}
+          {% elif high_choice == 'Static' and config_absolute_high_price.Static is defined and config_absolute_high_price.Static | is_number %}
+            {% set absolute_high_price = config_absolute_high_price.Static | float %}
+          {% endif %}
+        {% elif config_absolute_high_price is number %}
+          {% set absolute_high_price = config_absolute_high_price | float %}
+        {% endif %}
+
+        {% set current_time = now() %}
+        {% set today_price_list = state_attr(config_energy_sensor, 'today') or state_attr(config_energy_sensor, 'raw_today') | default([], true) %}
+        {% set tomorrow_price_list = state_attr(config_energy_sensor, 'tomorrow') or state_attr(config_energy_sensor, 'raw_tomorrow') | default([], true) %}
+        {% set today_minimum_raw = state_attr(config_energy_sensor, 'today_min') %}
+        {% set today_maximum_raw = state_attr(config_energy_sensor, 'today_max') %}
+        {% set tomorrow_minimum_raw = state_attr(config_energy_sensor, 'tomorrow_min') %}
+        {% set tomorrow_maximum_raw = state_attr(config_energy_sensor, 'tomorrow_max') %}
+
+        {% set today_minimum_price = (today_minimum_raw.price if (today_minimum_raw is mapping and today_minimum_raw.price is defined) else today_minimum_raw) | float(0.0) %}
+        {% set today_maximum_price = (today_maximum_raw.price if (today_maximum_raw is mapping and today_maximum_raw.price is defined) else today_maximum_raw) | float(1.0) %}
+        {% set tomorrow_minimum_price = (tomorrow_minimum_raw.price if (tomorrow_minimum_raw is mapping and tomorrow_minimum_raw.price is defined) else tomorrow_minimum_raw) | float(today_minimum_price) %}
+        {% set tomorrow_maximum_price = (tomorrow_maximum_raw.price if (tomorrow_maximum_raw is mapping and tomorrow_maximum_raw.price is defined) else tomorrow_maximum_raw) | float(today_maximum_price) %}
+
+        {% set low_ratio_threshold = config_threshold_low_ratio | float(0.33) %}
+        {% set high_ratio_threshold = config_threshold_high_ratio | float(0.66) %}
+
+        {% set button_configuration = namespace(data={}, lowest_found=false, highest_found=false) %}
+        {% for offset in range(4) %}
+          {% set target_time = current_time + timedelta(hours=offset) %}
+          {% set target_hour = target_time.hour %}
+          {% set is_today = target_time.day == current_time.day %}
+
+          {% set active_price_list = today_price_list if is_today else tomorrow_price_list %}
+          {% set active_minimum_raw = today_minimum_raw if is_today else tomorrow_minimum_raw %}
+          {% set active_maximum_raw = today_maximum_raw if is_today else tomorrow_maximum_raw %}
+          {% set active_day_minimum = today_minimum_price if is_today else tomorrow_minimum_price %}
+          {% set active_day_maximum = today_maximum_price if is_today else tomorrow_maximum_price %}
+          {% set price_span = active_day_maximum - active_day_minimum %}
+
+          {% set minimum_datetime = (as_local(as_datetime(active_minimum_raw.hour)) if active_minimum_raw.hour is string else as_local(active_minimum_raw.hour)) if (active_minimum_raw is mapping and active_minimum_raw.hour is defined) else none %}
+          {% set maximum_datetime = (as_local(as_datetime(active_maximum_raw.hour)) if active_maximum_raw.hour is string else as_local(active_maximum_raw.hour)) if (active_maximum_raw is mapping and active_maximum_raw.hour is defined) else none %}
+
+          {% set price_index = (target_hour * 4 + (target_time.minute // 15)) if (active_price_list is iterable and active_price_list | count >= 92) else target_hour %}
+          {% set price_item = active_price_list[price_index] if (active_price_list is iterable and active_price_list | count > price_index) else none %}
+          {% if price_item is mapping and price_item.price is defined %}
+            {% set hourly_price = price_item.price | float %}
+          {% elif price_item is not none and price_item != '' %}
+            {% set hourly_price = price_item | float %}
+          {% else %}
+            {% set hourly_price = none %}
+          {% endif %}
+
+          {% if hourly_price is not none %}
+            {% if minimum_datetime is not none %}
+              {% set is_day_lowest_hour = (target_time.hour == minimum_datetime.hour and target_time.day == minimum_datetime.day) %}
+            {% else %}
+              {% set is_day_lowest_hour = (hourly_price <= (active_day_minimum + 0.001)) and not button_configuration.lowest_found %}
+            {% endif %}
+            {% if is_day_lowest_hour %}
+              {% set button_configuration.lowest_found = true %}
+            {% endif %}
+
+            {% if maximum_datetime is not none %}
+              {% set is_day_highest_hour = (target_time.hour == maximum_datetime.hour and target_time.day == maximum_datetime.day) %}
+            {% else %}
+              {% set is_day_highest_hour = (hourly_price >= (active_day_maximum - 0.001)) and not button_configuration.highest_found %}
+            {% endif %}
+            {% if is_day_highest_hour %}
+              {% set button_configuration.highest_found = true %}
+            {% endif %}
+
+            {% set is_extreme_day = absolute_high_price is not none and active_day_minimum >= absolute_high_price and active_day_maximum >= absolute_high_price %}
+
+            {% if is_extreme_day and is_day_highest_hour %}
+              {% set resolved_button_color = resolved_color_extreme %}
+            {% elif absolute_low_price is not none and hourly_price <= absolute_low_price %}
+              {% set resolved_button_color = resolved_color_low %}
+            {% elif absolute_high_price is not none and hourly_price >= absolute_high_price %}
+              {% set resolved_button_color = resolved_color_high %}
+            {% else %}
+              {% set relative_ratio = (hourly_price - active_day_minimum) / price_span if price_span > 0 else 0.0 %}
+              {% if relative_ratio <= low_ratio_threshold %}
+                {% set classified_tier = 'low' %}
+              {% elif relative_ratio <= high_ratio_threshold %}
+                {% set classified_tier = 'medium' %}
+              {% else %}
+                {% set classified_tier = 'high' %}
+              {% endif %}
+              {% if absolute_medium_price is not none and hourly_price >= absolute_medium_price and classified_tier == 'low' %}
+                {% set classified_tier = 'medium' %}
+              {% endif %}
+              {% if classified_tier == 'low' %}
+                {% set resolved_button_color = resolved_color_low %}
+              {% elif classified_tier == 'medium' %}
+                {% set resolved_button_color = resolved_color_medium %}
+              {% else %}
+                {% set resolved_button_color = resolved_color_high %}
+              {% endif %}
+            {% endif %}
+
+            {% set should_blink = (is_day_lowest_hour and config_blink_lowest_price) or (is_day_highest_hour and config_blink_highest_price) %}
+            {% if should_blink %}
+              {% set button_setting = {'color': resolved_button_color, 'blink': true} %}
+            {% else %}
+              {% set button_setting = resolved_button_color %}
+            {% endif %}
+          {% else %}
+            {% set button_setting = 'off' %}
+          {% endif %}
+
+          {% set button_key = (offset + 1) | string %}
+          {% set button_configuration.data = dict(button_configuration.data, **{button_key: button_setting}) %}
+        {% endfor %}
+        {{ button_configuration.data }}
+  #--- Diagnostic logging ---#
+  - alias: "Log: Configure debug logging level"
+    action: logger.set_level
+    enabled: !input input_debug_enable
+    data: "{{ {debug_logger: 'debug'} }}"
+
+  - alias: "Log: Write activation diagnostics"
+    action: system_log.write
+    enabled: !input input_debug_enable
+    data:
+      level: debug
+      logger: "{{ debug_logger }}"
+      message: >-
+        [Trigger] Overlay activated for device {{ target_device_id }} with configuration: {{ combined_button_configuration }}
+
+  #--- Phase 1: Atomically Activate Overlay Lock & Illuminate LEDs ---#
+  - alias: "Overlay: Activate lock and illuminate energy price LEDs"
+    action: logic_group_matrix.activate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      overlay_type: "{{ config_overlay_type }}"
+      active_buttons:
+        - "1"
+        - "2"
+        - "3"
+        - "4"
+      brightness: "{{ config_overlay_brightness }}"
+      leds: "{{ combined_button_configuration }}"
+      failsafe_timeout: "{{ (config_dismiss_timeout | int(20) + 30) if config_dismiss_timeout_enable else 300 }}"
+      fire_event: false
+
+  #--- Phase 3: Wait for Inactivity Timeout or Manual Button Dismissal ---#
+  - alias: "Repeat: Await display duration timeout or manual button dismiss"
+    repeat:
+      sequence:
+        - alias: "Wait: Await button event, external cancel, or timeout"
+          wait_for_trigger:
+            - alias: "Event: Wall controller button pressed to dismiss"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+              id: trigger_button_dismiss
+            - alias: "Event: Overlay deactivate event received externally"
+              trigger: event
+              event_type: logic_group_matrix_overlay
+              event_data:
+                action: deactivate
+                device_id: "{{ target_device_id }}"
+              id: trigger_external_deactivate
+          timeout:
+            seconds: "{{ config_dismiss_timeout if config_dismiss_timeout_enable else 86400 }}"
+          continue_on_timeout: true
+      until:
+        - alias: "Verify: Dismiss condition met, deactivated, or timed out"
+          condition: template
+          value_template: >-
+            {% if not wait.completed or repeat.index >= 10 %}
+              {{ true }}
+            {% elif wait.trigger.id == 'trigger_external_deactivate' %}
+              {{ true }}
+            {% elif wait.trigger.id == 'trigger_button_dismiss' %}
+              {% if not config_dismiss_manual_enable %}
+                {{ false }}
+              {% else %}
+                {% set clicked_button_key = ((wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0)) | string %}
+                {% set is_button_allowed = (config_dismiss_buttons | count == 0) or (clicked_button_key in (config_dismiss_buttons | map('string') | list)) %}
+                {% set raw_event_value = wait.trigger.event.data.value | default('') %}
+                {% set is_single_press = raw_event_value in ['KeyPressed', 0, '0'] %}
+                {% set is_double_press = raw_event_value in ['KeyPressed2x', 3, '3'] %}
+                {% set is_hold_press = raw_event_value in ['KeyHeldDown', 2, '2'] %}
+                {% set is_hold_match = (is_hold_press and config_dismiss_gestures in ['hold', 'both']) %}
+                {% set is_double_match = (is_double_press and config_dismiss_gestures in ['double_press', 'both']) %}
+                {% set is_any_match = (config_dismiss_gestures == 'any_press') and (is_single_press or is_double_press or is_hold_press) %}
+                {{ is_button_allowed and (is_hold_match or is_double_match or is_any_match) }}
+              {% endif %}
+            {% else %}
+              {{ false }}
+            {% endif %}
+
+  #--- Phase 4: Overlay Cleanup and Instant Status LED Restore ---#
+  - alias: "Overlay: Deactivate lock and restore status LEDs"
+    action: logic_group_matrix.deactivate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      restore_status_leds: true
+      event_action: "{{ 'deactivate' if wait.completed else 'timeout' }}"
+      fire_event: true

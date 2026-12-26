@@ -1,0 +1,454 @@
+set_led:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+    device_ids:
+      required: false
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+          multiple: true
+    leds:
+      required: false
+      selector:
+        object:
+    buttons:
+      required: false
+      default:
+        - "1"
+        - "2"
+        - "3"
+        - "4"
+      selector:
+        select:
+          multiple: true
+          options:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+    color_preset:
+      required: false
+      selector:
+        select:
+          options:
+            - "red"
+            - "green"
+            - "blue"
+            - "yellow"
+            - "cyan"
+            - "magenta"
+            - "purple"
+            - "white"
+            - "orange"
+            - "off"
+            - "custom"
+    rgb_color:
+      required: false
+      selector:
+        color_rgb:
+    brightness:
+      required: false
+      default: 100
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    mode:
+      required: false
+      default: status_both
+      selector:
+        select:
+          options:
+            - "status_both"
+            - "status_on"
+            - "status_off"
+            - "override"
+            - "off"
+    blink:
+      required: false
+      default: false
+      selector:
+        boolean:
+    blink_interval:
+      required: false
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 15
+          step: 1
+          unit_of_measurement: "0.1s"
+    clear_unselected:
+      required: false
+      default: false
+      selector:
+        boolean:
+    force:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+activate_overlay:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+    overlay_type:
+      required: false
+      default: default
+      selector:
+        text:
+    active_buttons:
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+    leds:
+      required: false
+      selector:
+        object:
+    brightness:
+      required: false
+      default: 80
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    blink:
+      required: false
+      default: false
+      selector:
+        boolean:
+    blink_interval:
+      required: false
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 15
+          step: 1
+          unit_of_measurement: "0.1s"
+    metadata:
+      required: false
+      selector:
+        object:
+    failsafe_timeout:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 10
+          unit_of_measurement: "s"
+    fire_event:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+update_overlay:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+    overlay_type:
+      required: false
+      selector:
+        text:
+    active_buttons:
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+    leds:
+      required: false
+      selector:
+        object:
+    brightness:
+      required: false
+      default: 80
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    blink:
+      required: false
+      default: false
+      selector:
+        boolean:
+    blink_interval:
+      required: false
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 15
+          step: 1
+          unit_of_measurement: "0.1s"
+    metadata:
+      required: false
+      selector:
+        object:
+    force:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+deactivate_overlay:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+    restore_status_leds:
+      required: false
+      default: true
+      selector:
+        boolean:
+    event_action:
+      required: false
+      default: deactivate
+      selector:
+        text:
+    event_data:
+      required: false
+      selector:
+        object:
+    fire_event:
+      required: false
+      default: true
+      selector:
+        boolean:
+
+clear_overlays:
+  fields:
+    restore_status_leds:
+      required: false
+      default: true
+      selector:
+        boolean:
+    fire_event:
+      required: false
+      default: true
+      selector:
+        boolean:
+
+begin_status_batch: {}
+
+claim_status_buttons:
+  fields:
+    batch_id:
+      required: true
+      selector:
+        text:
+    buttons:
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+    color:
+      required: false
+      default: "off"
+      selector:
+        object:
+    brightness:
+      required: false
+      default: 50
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    mode:
+      required: false
+      default: status_both
+      selector:
+        select:
+          options:
+            - "status_both"
+            - "status_on"
+            - "status_off"
+            - "override"
+            - "off"
+    blink:
+      required: false
+      default: false
+      selector:
+        boolean:
+    blink_interval:
+      required: false
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 15
+          step: 1
+          unit_of_measurement: "0.1s"
+    clear_unselected:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+commit_status_batch:
+  fields:
+    batch_id:
+      required: true
+      selector:
+        text:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+    device_ids:
+      required: false
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+          multiple: true
+    force:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+configure_device:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+    device_ids:
+      required: false
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+          multiple: true
+    decouple_outputs:
+      required: false
+      default: true
+      selector:
+        boolean:
+    enable_central_scene:
+      required: false
+      default: true
+      selector:
+        boolean:
+    enable_enhanced_led:
+      required: false
+      default: true
+      selector:
+        boolean:
+    disable_local_led_indication:
+      required: false
+      default: false
+      selector:
+        boolean:
+    debounce_ms:
+      required: false
+      selector:
+        number:
+          min: 10
+          max: 2550
+          step: 10
+          unit_of_measurement: "ms"
+    press_threshold_ms:
+      required: false
+      selector:
+        number:
+          min: 10
+          max: 2550
+          step: 10
+          unit_of_measurement: "ms"
+    hold_threshold_ms:
+      required: false
+      selector:
+        number:
+          min: 10
+          max: 2550
+          step: 10
+          unit_of_measurement: "ms"
+
+set_global_rgb_level:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+    device_ids:
+      required: false
+      selector:
+        device:
+          integration: zwave_js
+          manufacturer: Logic Group
+          multiple: true
+    red:
+      required: true
+      default: 255
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+    green:
+      required: true
+      default: 255
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1
+    blue:
+      required: true
+      default: 255
+      selector:
+        number:
+          min: 0
+          max: 255
+          step: 1

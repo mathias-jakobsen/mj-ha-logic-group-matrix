@@ -1,0 +1,1840 @@
+#-----------------------------------------------------------#
+#      Blueprint - Logic Group Matrix - Status LED
+#      Author: matjak
+#-----------------------------------------------------------#
+
+blueprint:
+  name: "Logic Group Matrix - Status LED"
+  author: matjak
+  source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_status_led.yaml
+  description: |
+    ## Summary
+    Manages priority-based RGB status LED indicators and hardware blinking on Logic Group Logic Group Matrix and ZDB5100 wall controllers across 8 customizable modes using single-pass in-memory RAM batching and Z-Wave diffing.
+
+    ## Key features
+    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Single-pass priority evaluation: Evaluates Modes 1 to 8 once in memory (`logic_group_matrix.begin_status_batch` / `claim_status_buttons` / `commit_status_batch`) and updates all target wall controllers concurrently with Z-Wave pacing and LED caching.
+    - Per-button priority claiming: Modes 1 to 8 evaluate in priority order (Mode 1 > Mode 2 > ... > Mode 8). The first active mode targeting a button claims it.
+    - Clear unselected buttons: Any active mode can optionally claim all remaining unselected buttons as off.
+    - Modern choose selectors: Choose between color presets, custom RGB palette picker, or dynamic Jinja templates for LED color and blinking.
+    - Automatic overlay protection: Buttons locked by an active overlay update the integration's shadow status cache silently (zero Z-Wave traffic) and restore automatically when the overlay closes.
+
+    ## Requirements
+    - Home Assistant 2026.3.0 or newer.
+    - Logic Group Matrix custom integration (`logic_group_matrix`).
+    - Parameter 10 (Enhanced LED control CC 51) enabled on target Matrix devices (via `logic_group_matrix.configure_device`).
+
+    ## Usage notes
+    - Select target Logic Group Matrix wall controllers and configure custom trigger entities.
+    - Modes evaluate strictly in priority order from Mode 1 to Mode 8.
+    - Multiple status LED automations (for example a house-wide ambient group and a room-specific media group) compose cleanly on disjoint buttons via the integration's shadow status cache.
+    <details>
+    <summary>Event specification: Overlay lifecycle coordination (logic_group_matrix_overlay)</summary>
+
+    ### Overlay event listening protocol
+    - `event_type`: `logic_group_matrix_overlay`
+    - Handover actions evaluated: `playing` and `paused` (state changes).
+    - Suppressed transient actions: `activate`, `buffering`, `deactivate`, and `timeout` (handled directly by the integration's shadow status cache without redundant re-evaluation).
+    - `device_id`: Filters updates strictly to the wall controller associated with the event.
+    </details>
+  domain: automation
+  homeassistant:
+    min_version: "2026.3.0"
+
+  #-----------------------------------------------------------#
+  #      Inputs
+  #-----------------------------------------------------------#
+  input:
+    #--- Section: Devices --------------#
+    section_devices:
+      name: Devices
+      icon: mdi:remote
+      description: Select target Logic Group Matrix devices to control.
+      collapsed: false
+      input:
+        input_zwave_devices:
+          name: Logic Group Matrix devices
+          description: Select one or more Logic Group Logic Group Matrix Z-Wave devices to control.
+          default: []
+          selector:
+            device:
+              integration: zwave_js
+              manufacturer: Logic Group
+              multiple: true
+
+        input_event_context_targeting_enable:
+          name: Event context targeting
+          description: Restrict device targeting when triggered by an event containing area_id or device_id in its event data. Bypasses un-targeted devices to drastically reduce Z-Wave traffic and latency.
+          default: false
+          selector:
+            boolean: {}
+
+    #--- Section: Triggers --------------#
+    section_triggers:
+      name: Triggers
+      icon: mdi:bell-ring-outline
+      description: Custom triggers that re-evaluate status LEDs.
+      collapsed: true
+      input:
+        input_extra_triggers_enable:
+          name: Enable custom triggers
+          description: Enable or disable evaluating status LEDs on custom triggers.
+          default: true
+          selector:
+            boolean: {}
+
+        input_extra_triggers:
+          name: Custom triggers
+          description: Custom triggers (such as house mode changes, sun elevation, or motion sensors) that re-evaluate status LEDs.
+          default: []
+          selector:
+            trigger: {}
+
+    #--- Section: Conditions --------------#
+    section_conditions:
+      name: Conditions
+      icon: mdi:filter-cog
+      description: Top-level conditions that must be satisfied before evaluating any LED modes.
+      collapsed: true
+      input:
+        input_global_conditions_enable:
+          name: Enable global conditions
+          description: Enable or disable checking top-level global conditions before evaluating LED modes.
+          default: false
+          selector:
+            boolean: {}
+
+        input_global_conditions:
+          name: Global conditions
+          description: Top-level global conditions that must all be satisfied before evaluating any LED modes.
+          default: []
+          selector:
+            condition: {}
+
+    #--- Section: Mode 1 --------------#
+    section_mode_1:
+      name: Mode 1
+      icon: mdi:tune-vertical
+      description: Configure conditions and LED indicators for Mode 1.
+      collapsed: true
+      input:
+        input_mode_1_enable:
+          name: Enable mode 1
+          description: Enable or disable Mode 1.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_1_name:
+          name: Mode 1 title
+          description: Descriptive name for Mode 1.
+          default: "Mode 1"
+          selector:
+            text: {}
+
+        input_mode_1_buttons:
+          name: Mode 1 buttons
+          description: Target buttons on the Logic Group Matrix to set for Mode 1.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_mode_1_clear_unselected:
+          name: Mode 1 clear unselected buttons
+          description: Turn off remaining buttons not selected for Mode 1 and prevent lower priority modes from illuminating them.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_1_conditions:
+          name: Mode 1 conditions
+          description: Custom conditions that must be met to activate Mode 1.
+          default: []
+          selector:
+            condition: {}
+
+        input_mode_1_color:
+          name: Mode 1 color
+          description: Select indicator color from preset, custom RGB color picker, or dynamic Jinja template.
+          default:
+            active_choice: Preset
+            Preset: "red"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_1_brightness:
+          name: Mode 1 brightness
+          description: LED brightness percentage for Mode 1.
+          default: 1
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_mode_1_led_mode:
+          name: Mode 1 function mode
+          description: Select hardware status mode for Mode 1.
+          default: "status_both"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Static color both when on and off"
+                  value: "status_both"
+                - label: "Static color when off"
+                  value: "status_off"
+                - label: "Static color when on"
+                  value: "status_on"
+                - label: "Temporary override"
+                  value: "override"
+
+        input_mode_1_blink:
+          name: Mode 1 hardware blink
+          description: Enable hardware blinking or evaluate blink state dynamically via Jinja template.
+          default:
+            active_choice: Static
+            Static: false
+          selector:
+            choose:
+              choices:
+                Static:
+                  selector:
+                    boolean: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_1_blink_interval:
+          name: Mode 1 blink speed
+          description: Hardware blink half-period in 0.1s (1 = 0.1s fast, 15 = 1.5s slow).
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 15
+              step: 1
+              unit_of_measurement: "0.1s"
+              mode: slider
+
+    #--- Section: Mode 2 --------------#
+    section_mode_2:
+      name: Mode 2
+      icon: mdi:tune-vertical
+      description: Configure conditions and LED indicators for Mode 2.
+      collapsed: true
+      input:
+        input_mode_2_enable:
+          name: Enable mode 2
+          description: Enable or disable Mode 2.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_2_name:
+          name: Mode 2 title
+          description: Descriptive name for Mode 2.
+          default: "Mode 2"
+          selector:
+            text: {}
+
+        input_mode_2_buttons:
+          name: Mode 2 buttons
+          description: Target buttons on the Logic Group Matrix to set for Mode 2.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_mode_2_clear_unselected:
+          name: Mode 2 clear unselected buttons
+          description: Turn off remaining buttons not selected for Mode 2 and prevent lower priority modes from illuminating them.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_2_conditions:
+          name: Mode 2 conditions
+          description: Custom conditions that must be met to activate Mode 2.
+          default: []
+          selector:
+            condition: {}
+
+        input_mode_2_color:
+          name: Mode 2 color
+          description: Select indicator color from preset, custom RGB color picker, or dynamic Jinja template.
+          default:
+            active_choice: Preset
+            Preset: "white"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_2_brightness:
+          name: Mode 2 brightness
+          description: LED brightness percentage for Mode 2.
+          default: 50
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_mode_2_led_mode:
+          name: Mode 2 function mode
+          description: Select hardware status mode for Mode 2.
+          default: "status_both"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Static color both when on and off"
+                  value: "status_both"
+                - label: "Static color when off"
+                  value: "status_off"
+                - label: "Static color when on"
+                  value: "status_on"
+                - label: "Temporary override"
+                  value: "override"
+
+        input_mode_2_blink:
+          name: Mode 2 hardware blink
+          description: Enable hardware blinking or evaluate blink state dynamically via Jinja template.
+          default:
+            active_choice: Static
+            Static: false
+          selector:
+            choose:
+              choices:
+                Static:
+                  selector:
+                    boolean: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_2_blink_interval:
+          name: Mode 2 blink speed
+          description: Hardware blink half-period in 0.1s (1 = 0.1s fast, 15 = 1.5s slow).
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 15
+              step: 1
+              unit_of_measurement: "0.1s"
+              mode: slider
+
+    #--- Section: Mode 3 --------------#
+    section_mode_3:
+      name: Mode 3
+      icon: mdi:tune-vertical
+      description: Configure conditions and LED indicators for Mode 3.
+      collapsed: true
+      input:
+        input_mode_3_enable:
+          name: Enable mode 3
+          description: Enable or disable Mode 3.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_3_name:
+          name: Mode 3 title
+          description: Descriptive name for Mode 3.
+          default: "Mode 3"
+          selector:
+            text: {}
+
+        input_mode_3_buttons:
+          name: Mode 3 buttons
+          description: Target buttons on the Logic Group Matrix to set for Mode 3.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_mode_3_clear_unselected:
+          name: Mode 3 clear unselected buttons
+          description: Turn off remaining buttons not selected for Mode 3 and prevent lower priority modes from illuminating them.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_3_conditions:
+          name: Mode 3 conditions
+          description: Custom conditions that must be met to activate Mode 3.
+          default: []
+          selector:
+            condition: {}
+
+        input_mode_3_color:
+          name: Mode 3 color
+          description: Select indicator color from preset, custom RGB color picker, or dynamic Jinja template.
+          default:
+            active_choice: Preset
+            Preset: "white"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_3_brightness:
+          name: Mode 3 brightness
+          description: LED brightness percentage for Mode 3.
+          default: 50
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_mode_3_led_mode:
+          name: Mode 3 function mode
+          description: Select hardware status mode for Mode 3.
+          default: "status_both"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Static color both when on and off"
+                  value: "status_both"
+                - label: "Static color when off"
+                  value: "status_off"
+                - label: "Static color when on"
+                  value: "status_on"
+                - label: "Temporary override"
+                  value: "override"
+
+        input_mode_3_blink:
+          name: Mode 3 hardware blink
+          description: Enable hardware blinking or evaluate blink state dynamically via Jinja template.
+          default:
+            active_choice: Static
+            Static: false
+          selector:
+            choose:
+              choices:
+                Static:
+                  selector:
+                    boolean: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_3_blink_interval:
+          name: Mode 3 blink speed
+          description: Hardware blink half-period in 0.1s (1 = 0.1s fast, 15 = 1.5s slow).
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 15
+              step: 1
+              unit_of_measurement: "0.1s"
+              mode: slider
+
+    #--- Section: Mode 4 --------------#
+    section_mode_4:
+      name: Mode 4
+      icon: mdi:tune-vertical
+      description: Configure conditions and LED indicators for Mode 4.
+      collapsed: true
+      input:
+        input_mode_4_enable:
+          name: Enable mode 4
+          description: Enable or disable Mode 4.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_4_name:
+          name: Mode 4 title
+          description: Descriptive name for Mode 4.
+          default: "Mode 4"
+          selector:
+            text: {}
+
+        input_mode_4_buttons:
+          name: Mode 4 buttons
+          description: Target buttons on the Logic Group Matrix to set for Mode 4.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_mode_4_clear_unselected:
+          name: Mode 4 clear unselected buttons
+          description: Turn off remaining buttons not selected for Mode 4 and prevent lower priority modes from illuminating them.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_4_conditions:
+          name: Mode 4 conditions
+          description: Custom conditions that must be met to activate Mode 4.
+          default: []
+          selector:
+            condition: {}
+
+        input_mode_4_color:
+          name: Mode 4 color
+          description: Select indicator color from preset, custom RGB color picker, or dynamic Jinja template.
+          default:
+            active_choice: Preset
+            Preset: "white"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_4_brightness:
+          name: Mode 4 brightness
+          description: LED brightness percentage for Mode 4.
+          default: 50
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_mode_4_led_mode:
+          name: Mode 4 function mode
+          description: Select hardware status mode for Mode 4.
+          default: "status_both"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Static color both when on and off"
+                  value: "status_both"
+                - label: "Static color when off"
+                  value: "status_off"
+                - label: "Static color when on"
+                  value: "status_on"
+                - label: "Temporary override"
+                  value: "override"
+
+        input_mode_4_blink:
+          name: Mode 4 hardware blink
+          description: Enable hardware blinking or evaluate blink state dynamically via Jinja template.
+          default:
+            active_choice: Static
+            Static: false
+          selector:
+            choose:
+              choices:
+                Static:
+                  selector:
+                    boolean: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_4_blink_interval:
+          name: Mode 4 blink speed
+          description: Hardware blink half-period in 0.1s (1 = 0.1s fast, 15 = 1.5s slow).
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 15
+              step: 1
+              unit_of_measurement: "0.1s"
+              mode: slider
+
+    #--- Section: Mode 5 --------------#
+    section_mode_5:
+      name: Mode 5
+      icon: mdi:tune-vertical
+      description: Configure conditions and LED indicators for Mode 5.
+      collapsed: true
+      input:
+        input_mode_5_enable:
+          name: Enable mode 5
+          description: Enable or disable Mode 5.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_5_name:
+          name: Mode 5 title
+          description: Descriptive name for Mode 5.
+          default: "Mode 5"
+          selector:
+            text: {}
+
+        input_mode_5_buttons:
+          name: Mode 5 buttons
+          description: Target buttons on the Logic Group Matrix to set for Mode 5.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_mode_5_clear_unselected:
+          name: Mode 5 clear unselected buttons
+          description: Turn off remaining buttons not selected for Mode 5 and prevent lower priority modes from illuminating them.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_5_conditions:
+          name: Mode 5 conditions
+          description: Custom conditions that must be met to activate Mode 5.
+          default: []
+          selector:
+            condition: {}
+
+        input_mode_5_color:
+          name: Mode 5 color
+          description: Select indicator color from preset, custom RGB color picker, or dynamic Jinja template.
+          default:
+            active_choice: Preset
+            Preset: "white"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_5_brightness:
+          name: Mode 5 brightness
+          description: LED brightness percentage for Mode 5.
+          default: 50
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_mode_5_led_mode:
+          name: Mode 5 function mode
+          description: Select hardware status mode for Mode 5.
+          default: "status_both"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Static color both when on and off"
+                  value: "status_both"
+                - label: "Static color when off"
+                  value: "status_off"
+                - label: "Static color when on"
+                  value: "status_on"
+                - label: "Temporary override"
+                  value: "override"
+
+        input_mode_5_blink:
+          name: Mode 5 hardware blink
+          description: Enable hardware blinking or evaluate blink state dynamically via Jinja template.
+          default:
+            active_choice: Static
+            Static: false
+          selector:
+            choose:
+              choices:
+                Static:
+                  selector:
+                    boolean: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_5_blink_interval:
+          name: Mode 5 blink speed
+          description: Hardware blink half-period in 0.1s (1 = 0.1s fast, 15 = 1.5s slow).
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 15
+              step: 1
+              unit_of_measurement: "0.1s"
+              mode: slider
+
+    #--- Section: Mode 6 --------------#
+    section_mode_6:
+      name: Mode 6
+      icon: mdi:tune-vertical
+      description: Configure conditions and LED indicators for Mode 6.
+      collapsed: true
+      input:
+        input_mode_6_enable:
+          name: Enable mode 6
+          description: Enable or disable Mode 6.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_6_name:
+          name: Mode 6 title
+          description: Descriptive name for Mode 6.
+          default: "Mode 6"
+          selector:
+            text: {}
+
+        input_mode_6_buttons:
+          name: Mode 6 buttons
+          description: Target buttons on the Logic Group Matrix to set for Mode 6.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_mode_6_clear_unselected:
+          name: Mode 6 clear unselected buttons
+          description: Turn off remaining buttons not selected for Mode 6 and prevent lower priority modes from illuminating them.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_6_conditions:
+          name: Mode 6 conditions
+          description: Custom conditions that must be met to activate Mode 6.
+          default: []
+          selector:
+            condition: {}
+
+        input_mode_6_color:
+          name: Mode 6 color
+          description: Select indicator color from preset, custom RGB color picker, or dynamic Jinja template.
+          default:
+            active_choice: Preset
+            Preset: "white"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_6_brightness:
+          name: Mode 6 brightness
+          description: LED brightness percentage for Mode 6.
+          default: 50
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_mode_6_led_mode:
+          name: Mode 6 function mode
+          description: Select hardware status mode for Mode 6.
+          default: "status_both"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Static color both when on and off"
+                  value: "status_both"
+                - label: "Static color when off"
+                  value: "status_off"
+                - label: "Static color when on"
+                  value: "status_on"
+                - label: "Temporary override"
+                  value: "override"
+
+        input_mode_6_blink:
+          name: Mode 6 hardware blink
+          description: Enable hardware blinking or evaluate blink state dynamically via Jinja template.
+          default:
+            active_choice: Static
+            Static: false
+          selector:
+            choose:
+              choices:
+                Static:
+                  selector:
+                    boolean: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_6_blink_interval:
+          name: Mode 6 blink speed
+          description: Hardware blink half-period in 0.1s (1 = 0.1s fast, 15 = 1.5s slow).
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 15
+              step: 1
+              unit_of_measurement: "0.1s"
+              mode: slider
+
+    #--- Section: Mode 7 --------------#
+    section_mode_7:
+      name: Mode 7
+      icon: mdi:tune-vertical
+      description: Configure conditions and LED indicators for Mode 7.
+      collapsed: true
+      input:
+        input_mode_7_enable:
+          name: Enable mode 7
+          description: Enable or disable Mode 7.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_7_name:
+          name: Mode 7 title
+          description: Descriptive name for Mode 7.
+          default: "Mode 7"
+          selector:
+            text: {}
+
+        input_mode_7_buttons:
+          name: Mode 7 buttons
+          description: Target buttons on the Logic Group Matrix to set for Mode 7.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_mode_7_clear_unselected:
+          name: Mode 7 clear unselected buttons
+          description: Turn off remaining buttons not selected for Mode 7 and prevent lower priority modes from illuminating them.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_7_conditions:
+          name: Mode 7 conditions
+          description: Custom conditions that must be met to activate Mode 7.
+          default: []
+          selector:
+            condition: {}
+
+        input_mode_7_color:
+          name: Mode 7 color
+          description: Select indicator color from preset, custom RGB color picker, or dynamic Jinja template.
+          default:
+            active_choice: Preset
+            Preset: "white"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_7_brightness:
+          name: Mode 7 brightness
+          description: LED brightness percentage for Mode 7.
+          default: 1
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_mode_7_led_mode:
+          name: Mode 7 function mode
+          description: Select hardware status mode for Mode 7.
+          default: "status_both"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Static color both when on and off"
+                  value: "status_both"
+                - label: "Static color when off"
+                  value: "status_off"
+                - label: "Static color when on"
+                  value: "status_on"
+                - label: "Temporary override"
+                  value: "override"
+
+        input_mode_7_blink:
+          name: Mode 7 hardware blink
+          description: Enable hardware blinking or evaluate blink state dynamically via Jinja template.
+          default:
+            active_choice: Static
+            Static: false
+          selector:
+            choose:
+              choices:
+                Static:
+                  selector:
+                    boolean: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_7_blink_interval:
+          name: Mode 7 blink speed
+          description: Hardware blink half-period in 0.1s (1 = 0.1s fast, 15 = 1.5s slow).
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 15
+              step: 1
+              unit_of_measurement: "0.1s"
+              mode: slider
+
+    #--- Section: Mode 8 --------------#
+    section_mode_8:
+      name: Mode 8
+      icon: mdi:tune-vertical
+      description: Configure conditions and LED indicators for Mode 8.
+      collapsed: true
+      input:
+        input_mode_8_enable:
+          name: Enable mode 8
+          description: Enable or disable Mode 8.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_8_name:
+          name: Mode 8 title
+          description: Descriptive name for Mode 8.
+          default: "Mode 8"
+          selector:
+            text: {}
+
+        input_mode_8_buttons:
+          name: Mode 8 buttons
+          description: Target buttons on the Logic Group Matrix to set for Mode 8.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_mode_8_clear_unselected:
+          name: Mode 8 clear unselected buttons
+          description: Turn off remaining buttons not selected for Mode 8 and prevent lower priority modes from illuminating them.
+          default: false
+          selector:
+            boolean: {}
+
+        input_mode_8_conditions:
+          name: Mode 8 conditions
+          description: Custom conditions that must be met to activate Mode 8.
+          default: []
+          selector:
+            condition: {}
+
+        input_mode_8_color:
+          name: Mode 8 color
+          description: Select indicator color from preset, custom RGB color picker, or dynamic Jinja template.
+          default:
+            active_choice: Preset
+            Preset: "off"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Red"
+                          value: "red"
+                        - label: "Green"
+                          value: "green"
+                        - label: "Blue"
+                          value: "blue"
+                        - label: "Yellow"
+                          value: "yellow"
+                        - label: "Cyan"
+                          value: "cyan"
+                        - label: "Purple/magenta"
+                          value: "magenta"
+                        - label: "White"
+                          value: "white"
+                        - label: "Orange"
+                          value: "orange"
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_8_brightness:
+          name: Mode 8 brightness
+          description: LED brightness percentage for Mode 8.
+          default: 1
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_mode_8_led_mode:
+          name: Mode 8 function mode
+          description: Select hardware status mode for Mode 8.
+          default: "status_both"
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Static color both when on and off"
+                  value: "status_both"
+                - label: "Static color when off"
+                  value: "status_off"
+                - label: "Static color when on"
+                  value: "status_on"
+                - label: "Temporary override"
+                  value: "override"
+
+        input_mode_8_blink:
+          name: Mode 8 hardware blink
+          description: Enable hardware blinking or evaluate blink state dynamically via Jinja template.
+          default:
+            active_choice: Static
+            Static: false
+          selector:
+            choose:
+              choices:
+                Static:
+                  selector:
+                    boolean: {}
+                Template:
+                  selector:
+                    template: {}
+
+        input_mode_8_blink_interval:
+          name: Mode 8 blink speed
+          description: Hardware blink half-period in 0.1s (1 = 0.1s fast, 15 = 1.5s slow).
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 15
+              step: 1
+              unit_of_measurement: "0.1s"
+              mode: slider
+
+    #--- Section: Debugging --------------#
+    section_debugging:
+      name: Debugging
+      icon: mdi:bug-outline
+      description: Advanced debugging options.
+      collapsed: true
+      input:
+        input_debug_enable:
+          name: Enable debug logging
+          description: Write detailed diagnostic messages to the Home Assistant system log.
+          default: false
+          selector:
+            boolean: {}
+
+mode: queued
+max: 10
+max_exceeded: silent
+trace:
+  stored_traces: 20
+
+#-----------------------------------------------------------#
+#      Trigger Variables
+#-----------------------------------------------------------#
+trigger_variables:
+  config_zwave_devices: !input input_zwave_devices
+  config_event_context_targeting_enable: !input input_event_context_targeting_enable
+  config_extra_triggers_enable: !input input_extra_triggers_enable
+  config_global_conditions_enable: !input input_global_conditions_enable
+
+  config_mode_1_enable: !input input_mode_1_enable
+  config_mode_1_name: !input input_mode_1_name
+  config_mode_1_clear_unselected: !input input_mode_1_clear_unselected
+  config_mode_1_buttons: !input input_mode_1_buttons
+  config_mode_1_brightness: !input input_mode_1_brightness
+  config_mode_1_led_mode: !input input_mode_1_led_mode
+  config_mode_1_blink_interval: !input input_mode_1_blink_interval
+  config_mode_2_enable: !input input_mode_2_enable
+  config_mode_2_name: !input input_mode_2_name
+  config_mode_2_clear_unselected: !input input_mode_2_clear_unselected
+  config_mode_2_buttons: !input input_mode_2_buttons
+  config_mode_2_brightness: !input input_mode_2_brightness
+  config_mode_2_led_mode: !input input_mode_2_led_mode
+  config_mode_2_blink_interval: !input input_mode_2_blink_interval
+  config_mode_3_enable: !input input_mode_3_enable
+  config_mode_3_name: !input input_mode_3_name
+  config_mode_3_clear_unselected: !input input_mode_3_clear_unselected
+  config_mode_3_buttons: !input input_mode_3_buttons
+  config_mode_3_brightness: !input input_mode_3_brightness
+  config_mode_3_led_mode: !input input_mode_3_led_mode
+  config_mode_3_blink_interval: !input input_mode_3_blink_interval
+  config_mode_4_enable: !input input_mode_4_enable
+  config_mode_4_name: !input input_mode_4_name
+  config_mode_4_clear_unselected: !input input_mode_4_clear_unselected
+  config_mode_4_buttons: !input input_mode_4_buttons
+  config_mode_4_brightness: !input input_mode_4_brightness
+  config_mode_4_led_mode: !input input_mode_4_led_mode
+  config_mode_4_blink_interval: !input input_mode_4_blink_interval
+  config_mode_5_enable: !input input_mode_5_enable
+  config_mode_5_name: !input input_mode_5_name
+  config_mode_5_clear_unselected: !input input_mode_5_clear_unselected
+  config_mode_5_buttons: !input input_mode_5_buttons
+  config_mode_5_brightness: !input input_mode_5_brightness
+  config_mode_5_led_mode: !input input_mode_5_led_mode
+  config_mode_5_blink_interval: !input input_mode_5_blink_interval
+  config_mode_6_enable: !input input_mode_6_enable
+  config_mode_6_name: !input input_mode_6_name
+  config_mode_6_clear_unselected: !input input_mode_6_clear_unselected
+  config_mode_6_buttons: !input input_mode_6_buttons
+  config_mode_6_brightness: !input input_mode_6_brightness
+  config_mode_6_led_mode: !input input_mode_6_led_mode
+  config_mode_6_blink_interval: !input input_mode_6_blink_interval
+  config_mode_7_enable: !input input_mode_7_enable
+  config_mode_7_name: !input input_mode_7_name
+  config_mode_7_clear_unselected: !input input_mode_7_clear_unselected
+  config_mode_7_buttons: !input input_mode_7_buttons
+  config_mode_7_brightness: !input input_mode_7_brightness
+  config_mode_7_led_mode: !input input_mode_7_led_mode
+  config_mode_7_blink_interval: !input input_mode_7_blink_interval
+  config_mode_8_enable: !input input_mode_8_enable
+  config_mode_8_name: !input input_mode_8_name
+  config_mode_8_clear_unselected: !input input_mode_8_clear_unselected
+  config_mode_8_buttons: !input input_mode_8_buttons
+  config_mode_8_brightness: !input input_mode_8_brightness
+  config_mode_8_led_mode: !input input_mode_8_led_mode
+  config_mode_8_blink_interval: !input input_mode_8_blink_interval
+  config_debug_enable: !input input_debug_enable
+
+#-----------------------------------------------------------#
+#      Triggers
+#-----------------------------------------------------------#
+triggers:
+  - alias: "Event: Logic Group Matrix overlay event received"
+    trigger: event
+    event_type: logic_group_matrix_overlay
+    id: trigger_overlay_event
+  - triggers: !input input_extra_triggers
+
+#-----------------------------------------------------------#
+#      Variables
+#-----------------------------------------------------------#
+variables:
+  is_system_lifecycle_trigger: >-
+    {{ trigger is not defined or trigger is none or trigger.platform is none }}
+
+#-----------------------------------------------------------#
+#      Conditions
+#-----------------------------------------------------------#
+conditions:
+  - alias: "Logic: Accept system lifecycle triggers or satisfy operational runtime conditions"
+    or:
+      - alias: "Verify: Triggered by Home Assistant startup or automation reload"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+      - alias: "Verify: Operational conditions for normal runtime triggers"
+        and:
+          - alias: "Verify: Ignore attribute-only state updates"
+            condition: template
+            value_template: >-
+              {{ trigger.platform != 'state' or trigger.for is defined or trigger.from_state is none or trigger.to_state is none or trigger.from_state.state != trigger.to_state.state }}
+          - alias: "Verify: Custom triggers are enabled if triggered by extra triggers"
+            condition: template
+            value_template: >-
+              {{ (trigger.id | default('')) == 'trigger_overlay_event' or config_extra_triggers_enable }}
+          - alias: "Verify: Ignore transient overlay activation and buffering events"
+            condition: template
+            value_template: >-
+              {{ (trigger.id | default('')) != 'trigger_overlay_event' or (trigger.event.data.action | default('', true)) in ['playing', 'paused'] }}
+          - alias: "Verify: Target device matches if triggered by overlay event"
+            condition: template
+            value_template: >-
+              {% if trigger.platform == 'event' and trigger.event.event_type == 'logic_group_matrix_overlay' and trigger.event.data is defined and trigger.event.data.device_id is defined %}
+                {% set event_device_id = trigger.event.data.device_id %}
+                {{ event_device_id in config_zwave_devices or device_id(event_device_id) in config_zwave_devices }}
+              {% else %}
+                {{ true }}
+              {% endif %}
+          - alias: "Verify: Top-level global conditions are satisfied if enabled"
+            enabled: !input input_global_conditions_enable
+            and: !input input_global_conditions
+
+#-----------------------------------------------------------#
+#      Actions
+#-----------------------------------------------------------#
+actions:
+  #--- Step-level variables: Configuration parameters ---#
+  - alias: "Variables: Resolve status LED configuration parameters"
+    variables:
+      debug_logger: "logic_group_matrix_status_led.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
+
+  #--- Step-level variables: Target devices, overlays ---#
+  - alias: "Variables: Resolve target devices and active overlays"
+    variables:
+      active_target_devices: >-
+        {% if config_event_context_targeting_enable and trigger is defined and trigger is not none and trigger.platform is defined and trigger.platform == 'event' and trigger.event is defined and trigger.event.data is defined %}
+          {% set event_data = trigger.event.data %}
+          {% set raw_areas = event_data.area_id if event_data.area_id is defined else none %}
+          {% set event_areas = [raw_areas] if raw_areas is string else (raw_areas | select('string') | list if raw_areas is iterable and raw_areas is not mapping else []) %}
+          {% set raw_devices = event_data.device_id if event_data.device_id is defined else none %}
+          {% set event_devices = [raw_devices] if raw_devices is string else (raw_devices | select('string') | list if raw_devices is iterable and raw_devices is not mapping else []) %}
+          {% if event_areas | count > 0 or event_devices | count > 0 %}
+            {% set filtered = namespace(devices=[]) %}
+            {% for target_device in config_zwave_devices %}
+              {% set target_area = area_id(target_device) %}
+              {% if (event_devices | count > 0 and (target_device in event_devices or device_id(target_device) in event_devices)) or (event_areas | count > 0 and target_area is not none and target_area in event_areas) %}
+                {% set filtered.devices = filtered.devices + [target_device] %}
+              {% endif %}
+            {% endfor %}
+            {{ filtered.devices }}
+          {% else %}
+            {{ config_zwave_devices }}
+          {% endif %}
+        {% elif trigger is defined and trigger is not none and trigger.platform is defined and trigger.platform == 'event' and trigger.event is defined and trigger.event.event_type == 'logic_group_matrix_overlay' and trigger.event.data is defined and trigger.event.data.device_id is defined %}
+          {% set event_device_id = trigger.event.data.device_id %}
+          {% if event_device_id in config_zwave_devices %}
+            {{ [event_device_id] }}
+          {% elif device_id(event_device_id) in config_zwave_devices %}
+            {{ [device_id(event_device_id)] }}
+          {% else %}
+            {{ config_zwave_devices }}
+          {% endif %}
+        {% else %}
+          {{ config_zwave_devices }}
+        {% endif %}
+
+  #--- Debug Setup & Logging ---#
+  - alias: "Logic: Configure debug logging level on reload"
+    if:
+      - alias: "Verify: Trigger is system lifecycle event"
+        condition: template
+        value_template: "{{ is_system_lifecycle_trigger }}"
+    then:
+      - alias: "Log: Set logger debug level"
+        action: logger.set_level
+        enabled: !input input_debug_enable
+        data: "{{ {debug_logger: 'debug'} }}"
+
+  - alias: "Log: Log trigger and context"
+    action: system_log.write
+    enabled: !input input_debug_enable
+    data:
+      level: debug
+      logger: "{{ debug_logger }}"
+      message: "[Trigger] Platform: {{ trigger.platform | default('manual') if trigger is defined and trigger is not none else 'manual' }} | Entity: {{ trigger.entity_id | default('none') if trigger is defined and trigger is not none else 'none' }} | Target devices: {{ active_target_devices | count }} of {{ config_zwave_devices | count }}"
+
+  #--- Pre-Compute: Resolve color and blink parameters for all modes ---#
+  - alias: "Variables: Pre-compute resolved color and blink parameters for all modes"
+    variables:
+      all_mode_color_inputs:
+        "1": !input input_mode_1_color
+        "2": !input input_mode_2_color
+        "3": !input input_mode_3_color
+        "4": !input input_mode_4_color
+        "5": !input input_mode_5_color
+        "6": !input input_mode_6_color
+        "7": !input input_mode_7_color
+        "8": !input input_mode_8_color
+      all_mode_buttons: >-
+        {{ {
+          '1': config_mode_1_buttons,
+          '2': config_mode_2_buttons,
+          '3': config_mode_3_buttons,
+          '4': config_mode_4_buttons,
+          '5': config_mode_5_buttons,
+          '6': config_mode_6_buttons,
+          '7': config_mode_7_buttons,
+          '8': config_mode_8_buttons
+        } }}
+      all_mode_blink_inputs:
+        "1": !input input_mode_1_blink
+        "2": !input input_mode_2_blink
+        "3": !input input_mode_3_blink
+        "4": !input input_mode_4_blink
+        "5": !input input_mode_5_blink
+        "6": !input input_mode_6_blink
+        "7": !input input_mode_7_blink
+        "8": !input input_mode_8_blink
+      all_mode_clear_unselected: >-
+        {{ {
+          '1': config_mode_1_clear_unselected,
+          '2': config_mode_2_clear_unselected,
+          '3': config_mode_3_clear_unselected,
+          '4': config_mode_4_clear_unselected,
+          '5': config_mode_5_clear_unselected,
+          '6': config_mode_6_clear_unselected,
+          '7': config_mode_7_clear_unselected,
+          '8': config_mode_8_clear_unselected
+        } }}
+      resolved_color_presets: >-
+        {% set valid_presets = ['red', 'green', 'blue', 'yellow', 'cyan', 'magenta', 'white', 'orange', 'off'] %}
+        {% set lookup = namespace(presets={}) %}
+        {% for mode_number in ['1', '2', '3', '4', '5', '6', '7', '8'] %}
+          {% set color_input = all_mode_color_inputs[mode_number] %}
+          {% if color_input is mapping and color_input.active_choice is defined %}
+            {% if color_input.active_choice == 'Preset' %}
+              {% set resolved_preset = color_input.Preset | default('white') %}
+            {% elif color_input.active_choice == 'RGB' %}
+              {% set resolved_preset = 'custom' %}
+            {% elif color_input.active_choice == 'Template' %}
+              {% set color_template_value = color_input.Template %}
+              {% set resolved_preset = color_template_value if color_template_value in valid_presets else 'custom' %}
+            {% else %}
+              {% set resolved_preset = 'custom' %}
+            {% endif %}
+          {% elif color_input in valid_presets %}
+            {% set resolved_preset = color_input %}
+          {% else %}
+            {% set resolved_preset = 'custom' %}
+          {% endif %}
+          {% set lookup.presets = dict(lookup.presets, **{mode_number: resolved_preset}) %}
+        {% endfor %}
+        {{ lookup.presets }}
+      resolved_rgb_colors: >-
+        {% set lookup = namespace(colors={}) %}
+        {% for mode_number in ['1', '2', '3', '4', '5', '6', '7', '8'] %}
+          {% set color_input = all_mode_color_inputs[mode_number] %}
+          {% if color_input is mapping and color_input.active_choice is defined %}
+            {% if color_input.active_choice == 'RGB' %}
+              {% set resolved_rgb = color_input.RGB | default([255, 255, 255]) %}
+            {% elif color_input.active_choice == 'Template' %}
+              {% set color_template_value = color_input.Template %}
+              {% if color_template_value is iterable and color_template_value is not string and color_template_value is not mapping and (color_template_value | count == 3) %}
+                {% set resolved_rgb = color_template_value %}
+              {% else %}
+                {% set resolved_rgb = [255, 255, 255] %}
+              {% endif %}
+            {% else %}
+              {% set resolved_rgb = [255, 255, 255] %}
+            {% endif %}
+          {% elif color_input is iterable and color_input is not string and color_input is not mapping and (color_input | count == 3) %}
+            {% set resolved_rgb = color_input %}
+          {% else %}
+            {% set resolved_rgb = [255, 255, 255] %}
+          {% endif %}
+          {% set lookup.colors = dict(lookup.colors, **{mode_number: resolved_rgb}) %}
+        {% endfor %}
+        {{ lookup.colors }}
+      resolved_blinks: >-
+        {% set lookup = namespace(values={}) %}
+        {% for mode_number in ['1', '2', '3', '4', '5', '6', '7', '8'] %}
+          {% set blink_input = all_mode_blink_inputs[mode_number] %}
+          {% if blink_input is mapping and blink_input.active_choice is defined %}
+            {% if blink_input.active_choice == 'Static' %}
+              {% set is_blink_active = blink_input.Static | default(false) | bool %}
+            {% elif blink_input.active_choice == 'Template' %}
+              {% set is_blink_active = blink_input.Template | default(false) | bool %}
+            {% else %}
+              {% set is_blink_active = false %}
+            {% endif %}
+          {% else %}
+            {% set is_blink_active = blink_input | default(false) | bool %}
+          {% endif %}
+          {% set lookup.values = dict(lookup.values, **{mode_number: is_blink_active}) %}
+        {% endfor %}
+        {{ lookup.values }}
+
+  # =========================================================================
+  # Single-Pass Priority Mode Evaluation & Concurrent RAM Batch Commit
+  # =========================================================================
+  - alias: "Batch: Begin in-memory status LED staging batch"
+    action: logic_group_matrix.begin_status_batch
+    response_variable: status_batch
+
+  # Mode 1
+  - alias: "Mode 1: Evaluate conditions and claim buttons"
+    if:
+      - alias: "Verify: Mode 1 is enabled"
+        condition: template
+        value_template: "{{ config_mode_1_enable }}"
+      - alias: "Verify: Mode 1 conditions are satisfied"
+        and: !input input_mode_1_conditions
+    then:
+      - alias: "Batch: Claim buttons for mode 1"
+        action: logic_group_matrix.claim_status_buttons
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          buttons: "{{ all_mode_buttons['1'] }}"
+          clear_unselected: "{{ all_mode_clear_unselected['1'] }}"
+          color: "{{ resolved_rgb_colors['1'] if resolved_color_presets['1'] == 'custom' else resolved_color_presets['1'] }}"
+          brightness: "{{ config_mode_1_brightness }}"
+          mode: "{{ config_mode_1_led_mode }}"
+          blink: "{{ resolved_blinks['1'] }}"
+          blink_interval: "{{ config_mode_1_blink_interval }}"
+
+  # Mode 2
+  - alias: "Mode 2: Evaluate conditions and claim buttons"
+    if:
+      - alias: "Verify: Mode 2 is enabled"
+        condition: template
+        value_template: "{{ config_mode_2_enable }}"
+      - alias: "Verify: Mode 2 conditions are satisfied"
+        and: !input input_mode_2_conditions
+    then:
+      - alias: "Batch: Claim buttons for mode 2"
+        action: logic_group_matrix.claim_status_buttons
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          buttons: "{{ all_mode_buttons['2'] }}"
+          clear_unselected: "{{ all_mode_clear_unselected['2'] }}"
+          color: "{{ resolved_rgb_colors['2'] if resolved_color_presets['2'] == 'custom' else resolved_color_presets['2'] }}"
+          brightness: "{{ config_mode_2_brightness }}"
+          mode: "{{ config_mode_2_led_mode }}"
+          blink: "{{ resolved_blinks['2'] }}"
+          blink_interval: "{{ config_mode_2_blink_interval }}"
+
+  # Mode 3
+  - alias: "Mode 3: Evaluate conditions and claim buttons"
+    if:
+      - alias: "Verify: Mode 3 is enabled"
+        condition: template
+        value_template: "{{ config_mode_3_enable }}"
+      - alias: "Verify: Mode 3 conditions are satisfied"
+        and: !input input_mode_3_conditions
+    then:
+      - alias: "Batch: Claim buttons for mode 3"
+        action: logic_group_matrix.claim_status_buttons
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          buttons: "{{ all_mode_buttons['3'] }}"
+          clear_unselected: "{{ all_mode_clear_unselected['3'] }}"
+          color: "{{ resolved_rgb_colors['3'] if resolved_color_presets['3'] == 'custom' else resolved_color_presets['3'] }}"
+          brightness: "{{ config_mode_3_brightness }}"
+          mode: "{{ config_mode_3_led_mode }}"
+          blink: "{{ resolved_blinks['3'] }}"
+          blink_interval: "{{ config_mode_3_blink_interval }}"
+
+  # Mode 4
+  - alias: "Mode 4: Evaluate conditions and claim buttons"
+    if:
+      - alias: "Verify: Mode 4 is enabled"
+        condition: template
+        value_template: "{{ config_mode_4_enable }}"
+      - alias: "Verify: Mode 4 conditions are satisfied"
+        and: !input input_mode_4_conditions
+    then:
+      - alias: "Batch: Claim buttons for mode 4"
+        action: logic_group_matrix.claim_status_buttons
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          buttons: "{{ all_mode_buttons['4'] }}"
+          clear_unselected: "{{ all_mode_clear_unselected['4'] }}"
+          color: "{{ resolved_rgb_colors['4'] if resolved_color_presets['4'] == 'custom' else resolved_color_presets['4'] }}"
+          brightness: "{{ config_mode_4_brightness }}"
+          mode: "{{ config_mode_4_led_mode }}"
+          blink: "{{ resolved_blinks['4'] }}"
+          blink_interval: "{{ config_mode_4_blink_interval }}"
+
+  # Mode 5
+  - alias: "Mode 5: Evaluate conditions and claim buttons"
+    if:
+      - alias: "Verify: Mode 5 is enabled"
+        condition: template
+        value_template: "{{ config_mode_5_enable }}"
+      - alias: "Verify: Mode 5 conditions are satisfied"
+        and: !input input_mode_5_conditions
+    then:
+      - alias: "Batch: Claim buttons for mode 5"
+        action: logic_group_matrix.claim_status_buttons
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          buttons: "{{ all_mode_buttons['5'] }}"
+          clear_unselected: "{{ all_mode_clear_unselected['5'] }}"
+          color: "{{ resolved_rgb_colors['5'] if resolved_color_presets['5'] == 'custom' else resolved_color_presets['5'] }}"
+          brightness: "{{ config_mode_5_brightness }}"
+          mode: "{{ config_mode_5_led_mode }}"
+          blink: "{{ resolved_blinks['5'] }}"
+          blink_interval: "{{ config_mode_5_blink_interval }}"
+
+  # Mode 6
+  - alias: "Mode 6: Evaluate conditions and claim buttons"
+    if:
+      - alias: "Verify: Mode 6 is enabled"
+        condition: template
+        value_template: "{{ config_mode_6_enable }}"
+      - alias: "Verify: Mode 6 conditions are satisfied"
+        and: !input input_mode_6_conditions
+    then:
+      - alias: "Batch: Claim buttons for mode 6"
+        action: logic_group_matrix.claim_status_buttons
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          buttons: "{{ all_mode_buttons['6'] }}"
+          clear_unselected: "{{ all_mode_clear_unselected['6'] }}"
+          color: "{{ resolved_rgb_colors['6'] if resolved_color_presets['6'] == 'custom' else resolved_color_presets['6'] }}"
+          brightness: "{{ config_mode_6_brightness }}"
+          mode: "{{ config_mode_6_led_mode }}"
+          blink: "{{ resolved_blinks['6'] }}"
+          blink_interval: "{{ config_mode_6_blink_interval }}"
+
+  # Mode 7
+  - alias: "Mode 7: Evaluate conditions and claim buttons"
+    if:
+      - alias: "Verify: Mode 7 is enabled"
+        condition: template
+        value_template: "{{ config_mode_7_enable }}"
+      - alias: "Verify: Mode 7 conditions are satisfied"
+        and: !input input_mode_7_conditions
+    then:
+      - alias: "Batch: Claim buttons for mode 7"
+        action: logic_group_matrix.claim_status_buttons
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          buttons: "{{ all_mode_buttons['7'] }}"
+          clear_unselected: "{{ all_mode_clear_unselected['7'] }}"
+          color: "{{ resolved_rgb_colors['7'] if resolved_color_presets['7'] == 'custom' else resolved_color_presets['7'] }}"
+          brightness: "{{ config_mode_7_brightness }}"
+          mode: "{{ config_mode_7_led_mode }}"
+          blink: "{{ resolved_blinks['7'] }}"
+          blink_interval: "{{ config_mode_7_blink_interval }}"
+
+  # Mode 8
+  - alias: "Mode 8: Evaluate conditions and claim buttons"
+    if:
+      - alias: "Verify: Mode 8 is enabled"
+        condition: template
+        value_template: "{{ config_mode_8_enable }}"
+      - alias: "Verify: Mode 8 conditions are satisfied"
+        and: !input input_mode_8_conditions
+    then:
+      - alias: "Batch: Claim buttons for mode 8"
+        action: logic_group_matrix.claim_status_buttons
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          buttons: "{{ all_mode_buttons['8'] }}"
+          clear_unselected: "{{ all_mode_clear_unselected['8'] }}"
+          color: "{{ resolved_rgb_colors['8'] if resolved_color_presets['8'] == 'custom' else resolved_color_presets['8'] }}"
+          brightness: "{{ config_mode_8_brightness }}"
+          mode: "{{ config_mode_8_led_mode }}"
+          blink: "{{ resolved_blinks['8'] }}"
+          blink_interval: "{{ config_mode_8_blink_interval }}"
+
+  # Final Commit: Update shadow cache and transmit only changed, unlocked buttons
+  - alias: "Batch: Commit status LED batch to target Matrix controllers"
+    if:
+      - alias: "Verify: At least one target controller is resolved"
+        condition: template
+        value_template: "{{ active_target_devices | count > 0 }}"
+    then:
+      - alias: "Action: Commit status LED batch via Logic Group Matrix integration"
+        action: logic_group_matrix.commit_status_batch
+        continue_on_error: true
+        data:
+          batch_id: "{{ status_batch.batch_id }}"
+          device_ids: "{{ active_target_devices }}"

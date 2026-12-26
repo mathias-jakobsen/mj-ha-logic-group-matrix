@@ -1,0 +1,416 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Logic Group Matrix",
+        "description": "Configure Z-Wave LED pacing, concurrency, and overlay failsafe settings. Discovered Matrix controllers via Z-Wave JS: {discovered_count}.",
+        "data": {
+          "overlay_pacing_ms": "Overlay inter-button pacing (ms)",
+          "status_pacing_ms": "Status LED inter-button pacing (ms)",
+          "max_concurrent_nodes": "Maximum concurrent Z-Wave nodes",
+          "failsafe_timeout_seconds": "Default overlay failsafe timeout (seconds)",
+          "legacy_two_step_reset": "Legacy two-step CC 51 reset"
+        },
+        "data_description": {
+          "overlay_pacing_ms": "Pause between consecutive button endpoints on the same controller during interactive overlays.",
+          "status_pacing_ms": "Pause between consecutive button endpoints on the same controller during background status LED updates.",
+          "max_concurrent_nodes": "Limits how many Matrix controllers receive Z-Wave traffic simultaneously to avoid saturating the Z-Wave stick.",
+          "failsafe_timeout_seconds": "Automatic unlock and status LED restore timeout if an overlay automation fails to call deactivate_overlay.",
+          "legacy_two_step_reset": "Enable only if an older firmware requires a temporary direct override reset before writing permanent status registers."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Logic Group Matrix",
+        "description": "Update Z-Wave pacing, concurrency, failsafe, and compatibility settings.",
+        "data": {
+          "overlay_pacing_ms": "Overlay inter-button pacing (ms)",
+          "status_pacing_ms": "Status LED inter-button pacing (ms)",
+          "max_concurrent_nodes": "Maximum concurrent Z-Wave nodes",
+          "failsafe_timeout_seconds": "Default overlay failsafe timeout (seconds)",
+          "legacy_two_step_reset": "Legacy two-step CC 51 reset"
+        },
+        "data_description": {
+          "overlay_pacing_ms": "Pause between consecutive button endpoints on the same controller during interactive overlays.",
+          "status_pacing_ms": "Pause between consecutive button endpoints on the same controller during background status LED updates.",
+          "max_concurrent_nodes": "Limits how many Matrix controllers receive Z-Wave traffic simultaneously to avoid saturating the Z-Wave stick.",
+          "failsafe_timeout_seconds": "Automatic unlock and status LED restore timeout if an overlay automation fails to call deactivate_overlay.",
+          "legacy_two_step_reset": "Enable only if an older firmware requires a temporary direct override reset before writing permanent status registers."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Logic Group Matrix is already configured.",
+      "zwave_js_not_loaded": "Z-Wave JS must be configured and loaded before setting up Logic Group Matrix.",
+      "reconfigure_successful": "Configuration updated successfully."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Logic Group Matrix options",
+        "description": "Tune Z-Wave CC 51 pacing, global concurrency, and overlay failsafe behavior.",
+        "data": {
+          "overlay_pacing_ms": "Overlay inter-button pacing (ms)",
+          "status_pacing_ms": "Status LED inter-button pacing (ms)",
+          "max_concurrent_nodes": "Maximum concurrent Z-Wave nodes",
+          "failsafe_timeout_seconds": "Default overlay failsafe timeout (seconds)",
+          "legacy_two_step_reset": "Legacy two-step CC 51 reset"
+        },
+        "data_description": {
+          "overlay_pacing_ms": "Pause between consecutive button endpoints on the same controller during interactive overlays.",
+          "status_pacing_ms": "Pause between consecutive button endpoints on the same controller during background status LED updates.",
+          "max_concurrent_nodes": "Limits how many Matrix controllers receive Z-Wave traffic simultaneously to avoid saturating the Z-Wave stick.",
+          "failsafe_timeout_seconds": "Automatic unlock and status LED restore timeout if an overlay automation fails to call deactivate_overlay.",
+          "legacy_two_step_reset": "Enable only if an older firmware requires a temporary direct override reset before writing permanent status registers."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_overlays": {
+        "name": "Active overlays"
+      }
+    },
+    "binary_sensor": {
+      "overlay_active": {
+        "name": "Overlay active"
+      }
+    },
+    "button": {
+      "sync_leds": {
+        "name": "Sync LEDs"
+      }
+    }
+  },
+  "exceptions": {
+    "integration_not_loaded": {
+      "message": "Logic Group Matrix is not configured or not loaded."
+    },
+    "missing_device_id": {
+      "message": "At least one Matrix Z-Wave device ID must be specified."
+    },
+    "invalid_batch_id": {
+      "message": "Status LED batch '{batch_id}' does not exist or has expired."
+    },
+    "unsupported_device": {
+      "message": "Device '{device_id}' is not a supported Logic Group Matrix controller (ZRB5120 or ZDB5100)."
+    }
+  },
+  "services": {
+    "set_led": {
+      "name": "Set LED",
+      "description": "Control RGB LED colors, status registers, hardware blinking, and brightness on Logic Group Matrix wall controllers via CC 51.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix device",
+          "description": "Single Logic Group Matrix Z-Wave device."
+        },
+        "device_ids": {
+          "name": "Matrix devices",
+          "description": "One or more Logic Group Matrix Z-Wave devices."
+        },
+        "leds": {
+          "name": "Per-button LED map",
+          "description": "Dictionary mapping button numbers (1 to 4) to preset names, RGB lists, or detailed configuration objects."
+        },
+        "buttons": {
+          "name": "Buttons",
+          "description": "Buttons (1 to 4) to update when not using the per-button LED map."
+        },
+        "color_preset": {
+          "name": "Color preset",
+          "description": "Named color preset or custom RGB."
+        },
+        "rgb_color": {
+          "name": "Custom RGB color",
+          "description": "Custom RGB color [red, green, blue]."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "LED brightness percentage (0 to 100)."
+        },
+        "mode": {
+          "name": "LED mode",
+          "description": "Target CC 51 hardware register mode."
+        },
+        "blink": {
+          "name": "Hardware blink",
+          "description": "Enable hardware-level LED blinking."
+        },
+        "blink_interval": {
+          "name": "Blink speed",
+          "description": "Hardware blink half-period in 0.1 s units (1 to 15)."
+        },
+        "clear_unselected": {
+          "name": "Clear unselected buttons",
+          "description": "Turn off any remaining buttons not included in the command."
+        },
+        "force": {
+          "name": "Force transmission",
+          "description": "Bypass LED state cache and transmit even if the cached state matches."
+        }
+      }
+    },
+    "activate_overlay": {
+      "name": "Activate overlay",
+      "description": "Atomically lock buttons in the overlay registry, start a failsafe watchdog, and transmit overlay LEDs at high priority.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix device",
+          "description": "Target Logic Group Matrix Z-Wave device."
+        },
+        "overlay_type": {
+          "name": "Overlay type",
+          "description": "Identifier for the active overlay (for example playlist_picker or generic)."
+        },
+        "active_buttons": {
+          "name": "Active buttons",
+          "description": "Buttons locked by the overlay. Defaults to the buttons present in the LED map or all 4 buttons."
+        },
+        "leds": {
+          "name": "Overlay LED map",
+          "description": "Per-button temporary override LED configuration sent immediately upon activation."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Default LED brightness percentage for overlay buttons."
+        },
+        "blink": {
+          "name": "Hardware blink",
+          "description": "Default hardware blink state for overlay buttons."
+        },
+        "blink_interval": {
+          "name": "Blink speed",
+          "description": "Default hardware blink half-period in 0.1 s units."
+        },
+        "metadata": {
+          "name": "Metadata",
+          "description": "Optional key-value dictionary stored with the active overlay session."
+        },
+        "failsafe_timeout": {
+          "name": "Failsafe timeout",
+          "description": "Optional per-overlay failsafe timeout in seconds (0 disables the watchdog)."
+        },
+        "fire_event": {
+          "name": "Fire lifecycle event",
+          "description": "Emit a logic_group_matrix_overlay event with action activate."
+        }
+      }
+    },
+    "update_overlay": {
+      "name": "Update overlay",
+      "description": "Update metadata, locked buttons, and/or live LEDs for an already active overlay session.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix device",
+          "description": "Target Logic Group Matrix Z-Wave device."
+        },
+        "overlay_type": {
+          "name": "Overlay type",
+          "description": "Optional updated overlay type identifier."
+        },
+        "active_buttons": {
+          "name": "Active buttons",
+          "description": "Optional updated list of locked buttons."
+        },
+        "leds": {
+          "name": "Overlay LED map",
+          "description": "Optional per-button override LED update sent at high priority."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Default brightness percentage for updated LEDs."
+        },
+        "blink": {
+          "name": "Hardware blink",
+          "description": "Default hardware blink state for updated LEDs."
+        },
+        "blink_interval": {
+          "name": "Blink speed",
+          "description": "Default hardware blink half-period in 0.1 s units."
+        },
+        "metadata": {
+          "name": "Metadata",
+          "description": "Optional dictionary merged into the active overlay metadata."
+        },
+        "force": {
+          "name": "Force transmission",
+          "description": "Bypass LED state cache for this update."
+        }
+      }
+    },
+    "deactivate_overlay": {
+      "name": "Deactivate overlay",
+      "description": "Release an active overlay lock and immediately restore cached permanent status LEDs on touched buttons.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix device",
+          "description": "Target Logic Group Matrix Z-Wave device."
+        },
+        "restore_status_leds": {
+          "name": "Restore status LEDs",
+          "description": "Immediately restore cached permanent status LEDs on endpoints touched by the overlay."
+        },
+        "event_action": {
+          "name": "Event action",
+          "description": "Action value emitted in the logic_group_matrix_overlay event (for example deactivate, timeout, or playing)."
+        },
+        "event_data": {
+          "name": "Additional event data",
+          "description": "Optional extra fields merged into the emitted lifecycle event."
+        },
+        "fire_event": {
+          "name": "Fire lifecycle event",
+          "description": "Emit a logic_group_matrix_overlay completion event."
+        }
+      }
+    },
+    "clear_overlays": {
+      "name": "Clear all overlays",
+      "description": "Release all active overlay sessions across all Logic Group Matrix controllers.",
+      "fields": {
+        "restore_status_leds": {
+          "name": "Restore status LEDs",
+          "description": "Immediately restore cached permanent status LEDs on all cleared controllers."
+        },
+        "fire_event": {
+          "name": "Fire lifecycle event",
+          "description": "Emit logic_group_matrix_overlay deactivate events for each cleared controller."
+        }
+      }
+    },
+    "begin_status_batch": {
+      "name": "Begin status LED batch",
+      "description": "Start a temporary in-memory first-claim-wins staging batch for priority status LED evaluation."
+    },
+    "claim_status_buttons": {
+      "name": "Claim status LED buttons",
+      "description": "Assign unclaimed buttons in an active status LED staging batch.",
+      "fields": {
+        "batch_id": {
+          "name": "Batch ID",
+          "description": "Identifier returned by begin_status_batch."
+        },
+        "buttons": {
+          "name": "Buttons",
+          "description": "Buttons (1 to 4) claimed by this priority mode."
+        },
+        "color": {
+          "name": "Color",
+          "description": "Color preset name or RGB list [red, green, blue]."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "LED brightness percentage (0 to 100)."
+        },
+        "mode": {
+          "name": "LED mode",
+          "description": "Hardware LED register mode."
+        },
+        "blink": {
+          "name": "Hardware blink",
+          "description": "Enable hardware blinking for claimed buttons."
+        },
+        "blink_interval": {
+          "name": "Blink speed",
+          "description": "Hardware blink half-period in 0.1 s units (1 to 15)."
+        },
+        "clear_unselected": {
+          "name": "Clear unselected buttons",
+          "description": "Claim all remaining unclaimed buttons as off."
+        }
+      }
+    },
+    "commit_status_batch": {
+      "name": "Commit status LED batch",
+      "description": "Update the shadow status cache and transmit only changed, unlocked buttons to all target Matrix controllers.",
+      "fields": {
+        "batch_id": {
+          "name": "Batch ID",
+          "description": "Identifier returned by begin_status_batch."
+        },
+        "device_id": {
+          "name": "Matrix device",
+          "description": "Single target Logic Group Matrix device."
+        },
+        "device_ids": {
+          "name": "Matrix devices",
+          "description": "One or more target Logic Group Matrix devices."
+        },
+        "force": {
+          "name": "Force transmission",
+          "description": "Bypass LED cache diffing and transmit all unlocked claimed buttons."
+        }
+      }
+    },
+    "configure_device": {
+      "name": "Configure Matrix device",
+      "description": "Apply model-safe Z-Wave configuration parameters for Matrix ZRB5120 (Params 1-4) or ZDB5100 (Param 1 only) plus Central Scene and enhanced LED control.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix device",
+          "description": "Single target Logic Group Matrix device."
+        },
+        "device_ids": {
+          "name": "Matrix devices",
+          "description": "One or more target Logic Group Matrix devices."
+        },
+        "decouple_outputs": {
+          "name": "Decouple local outputs",
+          "description": "Decouple pushbuttons from internal relays (ZRB5120 Params 1-4) or internal dimmer (ZDB5100 Param 1 only)."
+        },
+        "enable_central_scene": {
+          "name": "Enable Central Scene",
+          "description": "Set Parameter 7 to 1 so button presses emit Central Scene events."
+        },
+        "enable_enhanced_led": {
+          "name": "Enable enhanced LED control",
+          "description": "Set Parameter 10 to 1 to unlock extended CC 51 warmWhite bitmask and hardware blinking."
+        },
+        "disable_local_led_indication": {
+          "name": "Disable local LED press flash",
+          "description": "Set Parameters 20, 28, 36, and 44 to 0 so button presses never trigger the built-in 5-second local LED override."
+        },
+        "debounce_ms": {
+          "name": "Button debounce time",
+          "description": "Optional Parameter 11 debounce filter in milliseconds (10 to 2550 ms, default 50 ms)."
+        },
+        "press_threshold_ms": {
+          "name": "Button press threshold",
+          "description": "Optional Parameter 12 press threshold in milliseconds (10 to 2550 ms, default 200 ms)."
+        },
+        "hold_threshold_ms": {
+          "name": "Button hold threshold",
+          "description": "Optional Parameter 13 hold threshold in milliseconds (10 to 2550 ms, default 500 ms)."
+        }
+      }
+    },
+    "set_global_rgb_level": {
+      "name": "Set global RGB level",
+      "description": "Set Parameter 14 (common red, green, and blue master brightness across all 4 buttons) in a single Z-Wave packet per controller.",
+      "fields": {
+        "device_id": {
+          "name": "Matrix device",
+          "description": "Single target Logic Group Matrix device."
+        },
+        "device_ids": {
+          "name": "Matrix devices",
+          "description": "One or more target Logic Group Matrix devices."
+        },
+        "red": {
+          "name": "Red level",
+          "description": "Global red channel scaling (0 to 255)."
+        },
+        "green": {
+          "name": "Green level",
+          "description": "Global green channel scaling (0 to 255)."
+        },
+        "blue": {
+          "name": "Blue level",
+          "description": "Global blue channel scaling (0 to 255)."
+        }
+      }
+    }
+  }
+}
