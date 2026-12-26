@@ -123,7 +123,7 @@ def _count_discovered_matrix_devices(hass: HomeAssistant) -> int:
     dev_reg = dr.async_get(hass)
     return sum(
         1
-        for device in dev_reg.devices.values()
+        for device in dev_reg.devices
         if not device.disabled and resolve_matrix_profile(device) is not None
     )
 

@@ -54,9 +54,16 @@ class FakeEntityEntry:
     unique_id: str | None = None
 
 
+class _DeviceMap(dict):
+    """Dict whose iteration yields DeviceEntry values, matching HA 2026+ DeviceRegistry.devices."""
+
+    def __iter__(self):
+        return iter(self.values())
+
+
 class FakeDeviceRegistry:
     def __init__(self) -> None:
-        self.devices: dict[str, FakeDeviceEntry] = {}
+        self.devices: dict[str, FakeDeviceEntry] = _DeviceMap()
 
     def add(self, entry: FakeDeviceEntry) -> None:
         self.devices[entry.id] = entry

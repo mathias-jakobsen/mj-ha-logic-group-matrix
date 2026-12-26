@@ -283,7 +283,7 @@ class MatrixManager:
         newly_added: list[DiscoveredMatrixDevice] = []
         changed = False
 
-        for device_entry in dev_reg.devices.values():
+        for device_entry in dev_reg.devices:
             if device_entry.disabled:
                 continue
             profile = resolve_matrix_profile(device_entry)
