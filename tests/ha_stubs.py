@@ -127,6 +127,17 @@ class FakeServices:
                 await result
 
 
+class FakeAreaRegistry:
+    def __init__(self) -> None:
+        self.areas: dict[str, types.SimpleNamespace] = {}
+
+    def add(self, area_id: str, name: str) -> None:
+        self.areas[area_id] = types.SimpleNamespace(id=area_id, name=name)
+
+    def async_get_area(self, area_id: str) -> types.SimpleNamespace | None:
+        return self.areas.get(area_id)
+
+
 class FakeHass:
     def __init__(self, service_handler: Callable[..., Any] | None = None) -> None:
         import asyncio
@@ -135,6 +146,7 @@ class FakeHass:
         self.services = FakeServices(handler=service_handler)
         self.device_registry = FakeDeviceRegistry()
         self.entity_registry = FakeEntityRegistry()
+        self.area_registry = FakeAreaRegistry()
         self.scheduled_callbacks: list[tuple[float, Callable[..., Any]]] = []
         self._tasks: list[asyncio.Task[Any]] = []
 
@@ -221,6 +233,9 @@ def install_ha_stubs() -> None:
     typing_mod = types.ModuleType("homeassistant.helpers.typing")
     typing_mod.ConfigType = dict[str, Any]
 
+    ar_mod = types.ModuleType("homeassistant.helpers.area_registry")
+    ar_mod.async_get = lambda hass: hass.area_registry
+
     dr_mod = types.ModuleType("homeassistant.helpers.device_registry")
     dr_mod.EVENT_DEVICE_REGISTRY_UPDATED = "device_registry_updated"
     dr_mod.DeviceEntry = FakeDeviceEntry
@@ -255,6 +270,7 @@ def install_ha_stubs() -> None:
     ha_mod.helpers = helpers_mod
     helpers_mod.config_validation = cv_mod
     helpers_mod.typing = typing_mod
+    helpers_mod.area_registry = ar_mod
     helpers_mod.device_registry = dr_mod
     helpers_mod.entity_registry = er_mod
     helpers_mod.event = event_mod
@@ -267,6 +283,7 @@ def install_ha_stubs() -> None:
     sys.modules["homeassistant.helpers"] = helpers_mod
     sys.modules["homeassistant.helpers.config_validation"] = cv_mod
     sys.modules["homeassistant.helpers.typing"] = typing_mod
+    sys.modules["homeassistant.helpers.area_registry"] = ar_mod
     sys.modules["homeassistant.helpers.device_registry"] = dr_mod
     sys.modules["homeassistant.helpers.entity_registry"] = er_mod
     sys.modules["homeassistant.helpers.event"] = event_mod

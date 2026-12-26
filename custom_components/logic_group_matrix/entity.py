@@ -42,7 +42,7 @@ class MatrixHubEntity(MatrixBaseEntity):
 
 
 class MatrixDeviceEntity(MatrixBaseEntity):
-    """Entity belonging to a specific discovered Logic Group Matrix wall controller."""
+    """Entity attached directly to the existing Z-Wave JS Matrix wall controller device."""
 
     def __init__(
         self,
@@ -50,13 +50,21 @@ class MatrixDeviceEntity(MatrixBaseEntity):
         entry_id: str,
         device: DiscoveredMatrixDevice,
     ) -> None:
-        """Initialize per-controller entity."""
+        """Initialize per-controller entity linked to the physical Z-Wave JS device."""
         super().__init__(manager)
         self._matrix_device_id = device.device_id
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"device_{device.device_id}")},
-            via_device=(DOMAIN, entry_id),
-            name=device.name,
-            manufacturer=MANUFACTURER_NAME,
-            model=device.profile.display_name,
-        )
+        if device.zwave_identifiers:
+            # Attach directly to the existing Z-Wave JS DeviceEntry so area, name,
+            # relays, and Logic Group Matrix entities appear together on one device.
+            self._attr_device_info = DeviceInfo(
+                identifiers=set(device.zwave_identifiers),
+            )
+        else:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, f"device_{device.device_id}")},
+                via_device=(DOMAIN, entry_id),
+                name=device.name,
+                manufacturer=MANUFACTURER_NAME,
+                model=device.profile.display_name,
+                suggested_area=device.area_name,
+            )

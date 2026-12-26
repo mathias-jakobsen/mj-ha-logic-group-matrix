@@ -53,6 +53,7 @@ class MatrixActiveOverlaysSensor(MatrixHubEntity, SensorEntity):
             "discovered_devices": {
                 device_id: {
                     "name": device.name,
+                    "area": device.area_name,
                     "model": device.profile.model_key,
                 }
                 for device_id, device in self._manager.devices.items()

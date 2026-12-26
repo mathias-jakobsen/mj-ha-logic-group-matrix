@@ -55,6 +55,25 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def _async_cleanup_legacy_shadow_devices(
+    hass: HomeAssistant, entry: MatrixConfigEntry
+) -> None:
+    """Remove any legacy separate per-switch devices after merging onto Z-Wave JS devices."""
+    from homeassistant.helpers import device_registry as dr
+
+    dev_reg = dr.async_get(hass)
+    legacy_ids = [
+        device.id
+        for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+        if any(
+            domain == DOMAIN and ident.startswith("device_")
+            for domain, ident in device.identifiers
+        )
+    ]
+    for device_id in legacy_ids:
+        dev_reg.async_remove_device(device_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: MatrixConfigEntry) -> bool:
     """Set up Logic Group Matrix from a config entry."""
     transport_config = _transport_config_from_entry(entry)
@@ -71,6 +90,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatrixConfigEntry) -> bo
     )
     entry.runtime_data = manager
 
+    await _async_cleanup_legacy_shadow_devices(hass, entry)
     await manager.async_start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))

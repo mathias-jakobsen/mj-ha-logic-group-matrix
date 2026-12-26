@@ -41,7 +41,12 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
     """Verify traffic optimization, caching, shadow restore, concurrency, and safety."""
 
     def _register_switch(
-        self, hass: FakeHass, device_id: str, model: str = "ZRB5120", name: str = "Hallway"
+        self,
+        hass: FakeHass,
+        device_id: str,
+        model: str = "ZRB5120",
+        name: str = "Wall controller",
+        area_id: str | None = None,
     ) -> None:
         hass.device_registry.add(
             FakeDeviceEntry(
@@ -49,9 +54,27 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
                 manufacturer="Logic Group",
                 model=model,
                 name=name,
+                area_id=area_id,
                 identifiers={(ZWAVE_JS_DOMAIN, f"home-{device_id}")},
             )
         )
+
+    async def test_device_discovery_preserves_zwave_identifiers_and_area(self) -> None:
+        hass = FakeHass()
+        hass.area_registry.add("kitchen", "Kitchen")
+        self._register_switch(hass, "dev_k", "ZRB5120", "Wall controller", area_id="kitchen")
+        manager = MatrixManager(
+            hass,
+            transport_config=TransportConfig(overlay_pacing_ms=0, status_pacing_ms=0),
+        )
+        await manager.async_start()
+        try:
+            dev = manager.devices["dev_k"]
+            self.assertEqual(dev.area_id, "kitchen")
+            self.assertEqual(dev.area_name, "Kitchen")
+            self.assertEqual(dev.zwave_identifiers, frozenset({(ZWAVE_JS_DOMAIN, "home-dev_k")}))
+        finally:
+            await manager.async_shutdown()
 
     async def test_single_packet_and_led_cache_diffing(self) -> None:
         hass = FakeHass()

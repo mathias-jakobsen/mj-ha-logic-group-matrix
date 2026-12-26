@@ -46,7 +46,9 @@ class DiscoveredMatrixDevice:
     device_id: str
     name: str
     profile: MatrixDeviceProfile
+    zwave_identifiers: frozenset[tuple[str, str]] = frozenset()
     area_id: str | None = None
+    area_name: str | None = None
 
 
 @dataclass(slots=True)
@@ -272,9 +274,11 @@ class MatrixManager:
 
     def _refresh_discovered_devices(self) -> None:
         """Scan HA device registry for Logic Group Matrix ZRB5120 / ZDB5100 controllers."""
+        from homeassistant.helpers import area_registry as ar
         from homeassistant.helpers import device_registry as dr
 
         dev_reg = dr.async_get(self._hass)
+        area_reg = ar.async_get(self._hass)
         found_ids: set[str] = set()
         newly_added: list[DiscoveredMatrixDevice] = []
         changed = False
@@ -287,6 +291,17 @@ class MatrixManager:
                 continue
 
             found_ids.add(device_entry.id)
+            zwave_ids = frozenset(
+                identifier
+                for identifier in device_entry.identifiers
+                if identifier[0] == ZWAVE_JS_DOMAIN
+            )
+            area_entry = (
+                area_reg.async_get_area(device_entry.area_id)
+                if device_entry.area_id
+                else None
+            )
+            resolved_area_name = area_entry.name if area_entry is not None else None
             name = (
                 device_entry.name_by_user
                 or device_entry.name
@@ -298,14 +313,23 @@ class MatrixManager:
                     device_id=device_entry.id,
                     name=name,
                     profile=profile,
+                    zwave_identifiers=zwave_ids,
                     area_id=device_entry.area_id,
+                    area_name=resolved_area_name,
                 )
                 self._devices[device_entry.id] = discovered
                 newly_added.append(discovered)
                 changed = True
-            elif existing.name != name or existing.area_id != device_entry.area_id:
+            elif (
+                existing.name != name
+                or existing.area_id != device_entry.area_id
+                or existing.area_name != resolved_area_name
+                or existing.zwave_identifiers != zwave_ids
+            ):
                 existing.name = name
                 existing.area_id = device_entry.area_id
+                existing.area_name = resolved_area_name
+                existing.zwave_identifiers = zwave_ids
                 changed = True
 
         removed_ids = set(self._devices.keys()) - found_ids
