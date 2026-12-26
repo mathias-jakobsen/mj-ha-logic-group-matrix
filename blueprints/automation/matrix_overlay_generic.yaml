@@ -9,10 +9,10 @@ blueprint:
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_generic.yaml
   description: |
     ## Summary
-    Fully customizable, generic transient overlay blueprint for Logic Group Logic Group Matrix and ZDB5100 wall controllers. Illuminates buttons with custom LED colors and hardware blinking, locks active buttons atomically via the Logic Group Matrix integration, executes single or double press actions, and immediately restores cached permanent status LEDs upon dismissal.
+    Fully customizable, generic transient overlay blueprint for Logic Group Matrix ZRB5120 and ZDB5100 wall controllers. Illuminates buttons with custom LED colors and hardware blinking, locks active buttons atomically via the Logic Group Matrix integration, executes single or double press actions, and immediately restores cached permanent status LEDs upon dismissal.
 
     ## Key features
-    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Supports both Logic Group Matrix ZRB5120 and ZDB5100 wall controllers.
     - Versatile interaction modes: Supports both single-shot picker mode and persistent panel mode.
     - Selective button locking: Only enabled buttons are locked in `sensor.logic_group_matrix_active_overlays`, leaving unassigned buttons free for normal room lighting.
     - Dual triggering: Supports on-demand activation via `logic_group_matrix_overlay` as well as custom triggers and prerequisite conditions.

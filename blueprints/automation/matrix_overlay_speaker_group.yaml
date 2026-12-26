@@ -9,10 +9,10 @@ blueprint:
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_speaker_group.yaml
   description: |
     ## Summary
-    Transient overlay for Logic Group Logic Group Matrix and ZDB5100 wall controllers to control multi-room speaker grouping, master-anchor coordination, and dynamic handoff across peer zones.
+    Transient overlay for Logic Group Matrix ZRB5120 and ZDB5100 wall controllers to control multi-room speaker grouping, master-anchor coordination, and dynamic handoff across peer zones.
 
     ## Key features
-    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Supports both Logic Group Matrix ZRB5120 and ZDB5100 wall controllers.
     - Peer-to-peer multi-room speaker grouping across up to 4 configured speaker zones.
     - Dynamic master-anchor coordination with real-time LED state updates for master, joined followers, standby, and independent playback.
     - Supports single-click join/unjoin, double-click queue transfer (`music_assistant.transfer_queue`), and global group-all/ungroup-all gestures.

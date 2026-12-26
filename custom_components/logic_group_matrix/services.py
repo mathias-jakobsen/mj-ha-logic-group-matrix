@@ -129,15 +129,17 @@ def _resolve_single_device_id(data: dict[str, Any]) -> str:
     return device_ids[0]
 
 
+_ENSURE_STRING_LIST = vol.All(cv.ensure_list, [cv.string])
+_COLOR_SCHEMA = vol.Any(bool, [vol.Coerce(int)], cv.string)
+
+
 SCHEMA_SET_LED = vol.Schema(
     {
-        vol.Optional(ATTR_DEVICE_ID): vol.Any(cv.string, [cv.string]),
-        vol.Optional(ATTR_DEVICE_IDS): vol.Any(cv.string, [cv.string]),
+        vol.Optional(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
+        vol.Optional(ATTR_DEVICE_IDS): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_LEDS): dict,
-        vol.Optional(ATTR_BUTTONS): vol.Any(
-            cv.string, int, [vol.Any(cv.string, int)]
-        ),
-        vol.Optional(ATTR_COLOR): vol.Any(cv.string, bool, [vol.Coerce(int)]),
+        vol.Optional(ATTR_BUTTONS): _ENSURE_STRING_LIST,
+        vol.Optional(ATTR_COLOR): _COLOR_SCHEMA,
         vol.Optional(ATTR_COLOR_PRESET): cv.string,
         vol.Optional(ATTR_RGB_COLOR): [vol.Coerce(int)],
         vol.Optional(ATTR_BRIGHTNESS, default=100): vol.All(
@@ -155,11 +157,9 @@ SCHEMA_SET_LED = vol.Schema(
 
 SCHEMA_ACTIVATE_OVERLAY = vol.Schema(
     {
-        vol.Required(ATTR_DEVICE_ID): cv.string,
+        vol.Required(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_OVERLAY_TYPE, default="default"): cv.string,
-        vol.Optional(ATTR_ACTIVE_BUTTONS): vol.Any(
-            cv.string, int, [vol.Any(cv.string, int)]
-        ),
+        vol.Optional(ATTR_ACTIVE_BUTTONS): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_LEDS): dict,
         vol.Optional(ATTR_BRIGHTNESS, default=80): vol.All(
             vol.Coerce(int), vol.Range(min=0, max=100)
@@ -178,11 +178,9 @@ SCHEMA_ACTIVATE_OVERLAY = vol.Schema(
 
 SCHEMA_UPDATE_OVERLAY = vol.Schema(
     {
-        vol.Required(ATTR_DEVICE_ID): cv.string,
+        vol.Required(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_OVERLAY_TYPE): cv.string,
-        vol.Optional(ATTR_ACTIVE_BUTTONS): vol.Any(
-            cv.string, int, [vol.Any(cv.string, int)]
-        ),
+        vol.Optional(ATTR_ACTIVE_BUTTONS): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_LEDS): dict,
         vol.Optional(ATTR_BRIGHTNESS, default=80): vol.All(
             vol.Coerce(int), vol.Range(min=0, max=100)
@@ -198,7 +196,7 @@ SCHEMA_UPDATE_OVERLAY = vol.Schema(
 
 SCHEMA_DEACTIVATE_OVERLAY = vol.Schema(
     {
-        vol.Required(ATTR_DEVICE_ID): cv.string,
+        vol.Required(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_RESTORE_STATUS_LEDS, default=True): cv.boolean,
         vol.Optional(ATTR_EVENT_ACTION, default="deactivate"): cv.string,
         vol.Optional(ATTR_EVENT_DATA): dict,
@@ -218,12 +216,8 @@ SCHEMA_BEGIN_STATUS_BATCH = vol.Schema({})
 SCHEMA_CLAIM_STATUS_BUTTONS = vol.Schema(
     {
         vol.Required(ATTR_BATCH_ID): cv.string,
-        vol.Optional(ATTR_BUTTONS, default=[]): vol.Any(
-            cv.string, int, [vol.Any(cv.string, int)]
-        ),
-        vol.Optional(ATTR_COLOR, default="off"): vol.Any(
-            cv.string, bool, [vol.Coerce(int)]
-        ),
+        vol.Optional(ATTR_BUTTONS, default=[]): _ENSURE_STRING_LIST,
+        vol.Optional(ATTR_COLOR, default="off"): _COLOR_SCHEMA,
         vol.Optional(ATTR_BRIGHTNESS, default=50): vol.All(
             vol.Coerce(int), vol.Range(min=0, max=100)
         ),
@@ -239,16 +233,16 @@ SCHEMA_CLAIM_STATUS_BUTTONS = vol.Schema(
 SCHEMA_COMMIT_STATUS_BATCH = vol.Schema(
     {
         vol.Required(ATTR_BATCH_ID): cv.string,
-        vol.Optional(ATTR_DEVICE_ID): vol.Any(cv.string, [cv.string]),
-        vol.Optional(ATTR_DEVICE_IDS): vol.Any(cv.string, [cv.string]),
+        vol.Optional(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
+        vol.Optional(ATTR_DEVICE_IDS): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_FORCE, default=False): cv.boolean,
     }
 )
 
 SCHEMA_CONFIGURE_DEVICE = vol.Schema(
     {
-        vol.Optional(ATTR_DEVICE_ID): vol.Any(cv.string, [cv.string]),
-        vol.Optional(ATTR_DEVICE_IDS): vol.Any(cv.string, [cv.string]),
+        vol.Optional(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
+        vol.Optional(ATTR_DEVICE_IDS): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_DECOUPLE_OUTPUTS, default=True): cv.boolean,
         vol.Optional(ATTR_ENABLE_CENTRAL_SCENE, default=True): cv.boolean,
         vol.Optional(ATTR_ENABLE_ENHANCED_LED, default=True): cv.boolean,
@@ -267,8 +261,8 @@ SCHEMA_CONFIGURE_DEVICE = vol.Schema(
 
 SCHEMA_SET_GLOBAL_RGB_LEVEL = vol.Schema(
     {
-        vol.Optional(ATTR_DEVICE_ID): vol.Any(cv.string, [cv.string]),
-        vol.Optional(ATTR_DEVICE_IDS): vol.Any(cv.string, [cv.string]),
+        vol.Optional(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
+        vol.Optional(ATTR_DEVICE_IDS): _ENSURE_STRING_LIST,
         vol.Required(ATTR_RED): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Required(ATTR_GREEN): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Required(ATTR_BLUE): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
@@ -282,7 +276,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_set_led(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_ids = _resolve_device_ids(call.data)
-        return await manager.async_set_led(
+        result = await manager.async_set_led(
             device_ids=device_ids,
             leds=call.data.get(ATTR_LEDS),
             buttons=call.data.get(ATTR_BUTTONS),
@@ -296,11 +290,12 @@ def async_register_services(hass: HomeAssistant) -> None:
             clear_unselected=call.data[ATTR_CLEAR_UNSELECTED],
             force=call.data[ATTR_FORCE],
         )
+        return result if call.return_response else None
 
     async def _handle_activate_overlay(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_id = _resolve_single_device_id(call.data)
-        return await manager.async_activate_overlay(
+        result = await manager.async_activate_overlay(
             device_id=device_id,
             overlay_type=call.data[ATTR_OVERLAY_TYPE],
             active_buttons=call.data.get(ATTR_ACTIVE_BUTTONS),
@@ -312,11 +307,12 @@ def async_register_services(hass: HomeAssistant) -> None:
             failsafe_timeout=call.data.get(ATTR_FAILSAFE_TIMEOUT),
             fire_event=call.data[ATTR_FIRE_EVENT],
         )
+        return result if call.return_response else None
 
     async def _handle_update_overlay(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_id = _resolve_single_device_id(call.data)
-        return await manager.async_update_overlay(
+        result = await manager.async_update_overlay(
             device_id=device_id,
             overlay_type=call.data.get(ATTR_OVERLAY_TYPE),
             active_buttons=call.data.get(ATTR_ACTIVE_BUTTONS),
@@ -327,17 +323,19 @@ def async_register_services(hass: HomeAssistant) -> None:
             metadata=call.data.get(ATTR_METADATA),
             force=call.data[ATTR_FORCE],
         )
+        return result if call.return_response else None
 
     async def _handle_deactivate_overlay(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_id = _resolve_single_device_id(call.data)
-        return await manager.async_deactivate_overlay(
+        result = await manager.async_deactivate_overlay(
             device_id=device_id,
             restore_status_leds=call.data[ATTR_RESTORE_STATUS_LEDS],
             event_action=call.data[ATTR_EVENT_ACTION],
             event_data=call.data.get(ATTR_EVENT_DATA),
             fire_event=call.data[ATTR_FIRE_EVENT],
         )
+        return result if call.return_response else None
 
     async def _handle_clear_overlays(call: ServiceCall) -> None:
         manager = _get_manager(hass)
@@ -373,11 +371,12 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_commit_status_batch(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_ids = _resolve_device_ids(call.data)
-        return await manager.async_commit_status_batch(
+        result = await manager.async_commit_status_batch(
             batch_id=call.data[ATTR_BATCH_ID],
             device_ids=device_ids,
             force=call.data[ATTR_FORCE],
         )
+        return result if call.return_response else None
 
     async def _handle_configure_device(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
@@ -410,7 +409,8 @@ def async_register_services(hass: HomeAssistant) -> None:
                 "parameters_applied": applied,
             }
 
-        return {"success": True, "devices": results}
+        result = {"success": True, "devices": results}
+        return result if call.return_response else None
 
     async def _handle_set_global_rgb_level(call: ServiceCall) -> None:
         manager = _get_manager(hass)

@@ -128,13 +128,19 @@ def normalize_button_endpoints(raw_buttons: Any) -> list[int]:
     endpoints: list[int] = []
     seen: set[int] = set()
     for item in candidates:
-        try:
-            endpoint = int(item)
-        except (TypeError, ValueError):
-            continue
-        if endpoint in VALID_BUTTON_ENDPOINTS and endpoint not in seen:
-            seen.add(endpoint)
-            endpoints.append(endpoint)
+        parts = (
+            [part.strip() for part in item.split(",") if part.strip()]
+            if isinstance(item, str) and "," in item
+            else [item]
+        )
+        for part in parts:
+            try:
+                endpoint = int(part)
+            except (TypeError, ValueError):
+                continue
+            if endpoint in VALID_BUTTON_ENDPOINTS and endpoint not in seen:
+                seen.add(endpoint)
+                endpoints.append(endpoint)
     return endpoints
 
 

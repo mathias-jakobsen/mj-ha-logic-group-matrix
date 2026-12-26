@@ -34,6 +34,13 @@ from custom_components.logic_group_matrix.profiles import (
     PROFILE_ZDB5100,
     PROFILE_ZRB5120,
 )
+from custom_components.logic_group_matrix.services import (
+    SCHEMA_ACTIVATE_OVERLAY,
+    SCHEMA_CLAIM_STATUS_BUTTONS,
+    SCHEMA_COMMIT_STATUS_BATCH,
+    SCHEMA_SET_LED,
+    _resolve_device_ids,
+)
 from custom_components.logic_group_matrix.zwave_transport import TransportConfig
 
 
@@ -465,6 +472,52 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hass.bus.fired_events[-1][1]["action"], "timeout")
         finally:
             await manager.async_shutdown()
+
+    async def test_service_schemas_preserve_lists_and_bools_under_ha_cv_string(self) -> None:
+        """Regression test: HA cv.string coerces lists/bools to str; schemas must preserve them."""
+        claim_data = SCHEMA_CLAIM_STATUS_BUTTONS(
+            {
+                "batch_id": "batch-1",
+                "buttons": ["1", "2", "3", "4"],
+                "color": [255, 128, 0],
+                "brightness": 31,
+            }
+        )
+        self.assertEqual(claim_data["buttons"], ["1", "2", "3", "4"])
+        self.assertEqual(claim_data["color"], [255, 128, 0])
+
+        claim_bool = SCHEMA_CLAIM_STATUS_BUTTONS(
+            {"batch_id": "batch-2", "buttons": [1, 3], "color": False}
+        )
+        self.assertEqual(claim_bool["buttons"], ["1", "3"])
+        self.assertIs(claim_bool["color"], False)
+
+        commit_data = SCHEMA_COMMIT_STATUS_BATCH(
+            {"batch_id": "batch-1", "device_ids": ["dev_1", "dev_2", "dev_3"]}
+        )
+        self.assertEqual(
+            _resolve_device_ids(commit_data), ["dev_1", "dev_2", "dev_3"]
+        )
+
+        act_data = SCHEMA_ACTIVATE_OVERLAY(
+            {
+                "device_id": "dev_1",
+                "active_buttons": ["1", "2"],
+                "leds": {"1": "green", "2": "red"},
+            }
+        )
+        self.assertEqual(act_data["device_id"], ["dev_1"])
+        self.assertEqual(act_data["active_buttons"], ["1", "2"])
+
+        set_led_data = SCHEMA_SET_LED(
+            {
+                "device_id": ["dev_1", "dev_2"],
+                "buttons": "1,3",
+                "color": "red",
+            }
+        )
+        self.assertEqual(_resolve_device_ids(set_led_data), ["dev_1", "dev_2"])
+        self.assertEqual(set_led_data["buttons"], ["1,3"])
 
 
 if __name__ == "__main__":

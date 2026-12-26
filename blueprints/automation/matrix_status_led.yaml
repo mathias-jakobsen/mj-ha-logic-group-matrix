@@ -9,10 +9,10 @@ blueprint:
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_status_led.yaml
   description: |
     ## Summary
-    Manages priority-based RGB status LED indicators and hardware blinking on Logic Group Logic Group Matrix and ZDB5100 wall controllers across 8 customizable modes using single-pass in-memory RAM batching and Z-Wave diffing.
+    Manages priority-based RGB status LED indicators and hardware blinking on Logic Group Matrix ZRB5120 and ZDB5100 wall controllers across 8 customizable modes using single-pass in-memory RAM batching and Z-Wave diffing.
 
     ## Key features
-    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Supports both Logic Group Matrix ZRB5120 and ZDB5100 wall controllers.
     - Single-pass priority evaluation: Evaluates Modes 1 to 8 once in memory (`logic_group_matrix.begin_status_batch` / `claim_status_buttons` / `commit_status_batch`) and updates all target wall controllers concurrently with Z-Wave pacing and LED caching.
     - Per-button priority claiming: Modes 1 to 8 evaluate in priority order (Mode 1 > Mode 2 > ... > Mode 8). The first active mode targeting a button claims it.
     - Clear unselected buttons: Any active mode can optionally claim all remaining unselected buttons as off.
@@ -54,7 +54,7 @@ blueprint:
       input:
         input_zwave_devices:
           name: Logic Group Matrix devices
-          description: Select one or more Logic Group Logic Group Matrix Z-Wave devices to control.
+          description: Select one or more Logic Group Matrix Z-Wave devices to control.
           default: []
           selector:
             device:
@@ -1834,7 +1834,7 @@ actions:
     then:
       - alias: "Action: Commit status LED batch via Logic Group Matrix integration"
         action: logic_group_matrix.commit_status_batch
-        continue_on_error: true
+        response_variable: commit_result
         data:
           batch_id: "{{ status_batch.batch_id }}"
           device_ids: "{{ active_target_devices }}"

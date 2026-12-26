@@ -59,7 +59,7 @@ blueprint:
     section_device:
       name: Device
       icon: mdi:remote
-      description: Select the Logic Group Logic Group Matrix wall controller to control in this automation.
+      description: Select the Logic Group Matrix wall controller to control in this automation.
       collapsed: false
       input:
         input_zwave_device:

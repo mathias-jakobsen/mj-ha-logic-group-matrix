@@ -170,20 +170,115 @@ def install_ha_stubs() -> None:
     if "homeassistant" in sys.modules:
         return
 
-    # Minimal voluptuous stub if not installed in the test environment
+    # Executable voluptuous stub if not installed in the test environment
     if "voluptuous" not in sys.modules:
         try:
             import voluptuous  # noqa: F401
         except ModuleNotFoundError:
             vol_mod = types.ModuleType("voluptuous")
-            vol_mod.Schema = lambda schema, **kw: schema
-            vol_mod.Required = lambda key, **kw: key
-            vol_mod.Optional = lambda key, **kw: key
-            vol_mod.Any = lambda *args: args
-            vol_mod.All = lambda *args: args
-            vol_mod.Coerce = lambda t: t
-            vol_mod.Range = lambda **kw: kw
-            vol_mod.In = lambda vals: vals
+
+            class _Invalid(Exception):
+                pass
+
+            class _Key:
+                def __init__(
+                    self,
+                    schema: Any,
+                    default: Any = ...,
+                    required: bool = False,
+                ) -> None:
+                    self.schema = schema
+                    self.default = default
+                    self.required = required
+
+            def _apply_validator(validator: Any, value: Any) -> Any:
+                if isinstance(validator, list) and len(validator) == 1:
+                    if not isinstance(value, list):
+                        raise _Invalid(f"expected list, got {type(value).__name__}")
+                    return [_apply_validator(validator[0], item) for item in value]
+                if isinstance(validator, type):
+                    if not isinstance(value, validator):
+                        raise _Invalid(f"expected {validator.__name__}, got {type(value).__name__}")
+                    return value
+                if callable(validator):
+                    return validator(value)
+                if value != validator:
+                    raise _Invalid(f"expected {validator!r}, got {value!r}")
+                return value
+
+            class _Schema:
+                def __init__(self, schema: dict[Any, Any], **_kw: Any) -> None:
+                    self.schema = schema
+
+                def __call__(self, data: dict[str, Any]) -> dict[str, Any]:
+                    out: dict[str, Any] = {}
+                    for key_spec, validator in self.schema.items():
+                        key = key_spec.schema if isinstance(key_spec, _Key) else key_spec
+                        if key in data:
+                            out[key] = _apply_validator(validator, data[key])
+                        elif isinstance(key_spec, _Key) and key_spec.default is not ...:
+                            out[key] = key_spec.default
+                        elif isinstance(key_spec, _Key) and key_spec.required:
+                            raise _Invalid(f"missing required key {key}")
+                    return out
+
+            def _any(*validators: Any) -> Callable[[Any], Any]:
+                def _validate(value: Any) -> Any:
+                    last_err: Exception | None = None
+                    for validator in validators:
+                        try:
+                            return _apply_validator(validator, value)
+                        except Exception as err:  # noqa: BLE001
+                            last_err = err
+                    raise _Invalid(str(last_err))
+
+                return _validate
+
+            def _all(*validators: Any) -> Callable[[Any], Any]:
+                def _validate(value: Any) -> Any:
+                    current = value
+                    for validator in validators:
+                        current = _apply_validator(validator, current)
+                    return current
+
+                return _validate
+
+            def _coerce(target_type: type) -> Callable[[Any], Any]:
+                def _validate(value: Any) -> Any:
+                    try:
+                        return target_type(value)
+                    except Exception as err:  # noqa: BLE001
+                        raise _Invalid(str(err)) from err
+
+                return _validate
+
+            def _range(min: Any = None, max: Any = None) -> Callable[[Any], Any]:  # noqa: A002
+                def _validate(value: Any) -> Any:
+                    if min is not None and value < min:
+                        raise _Invalid(f"{value} < {min}")
+                    if max is not None and value > max:
+                        raise _Invalid(f"{value} > {max}")
+                    return value
+
+                return _validate
+
+            def _in(container: Any) -> Callable[[Any], Any]:
+                def _validate(value: Any) -> Any:
+                    if value not in container:
+                        raise _Invalid(f"{value} not in {container}")
+                    return value
+
+                return _validate
+
+            vol_mod.Invalid = _Invalid
+            vol_mod.Schema = _Schema
+            vol_mod.Required = lambda key, default=...: _Key(key, default=default, required=True)
+            vol_mod.Optional = lambda key, default=...: _Key(key, default=default, required=False)
+            vol_mod.Any = _any
+            vol_mod.All = _all
+            vol_mod.Coerce = _coerce
+            vol_mod.Range = _range
+            vol_mod.In = _in
             sys.modules["voluptuous"] = vol_mod
 
     ha_mod = types.ModuleType("homeassistant")
@@ -234,8 +329,20 @@ def install_ha_stubs() -> None:
 
     cv_mod = types.ModuleType("homeassistant.helpers.config_validation")
     cv_mod.config_entry_only_config_schema = lambda domain: {}
-    cv_mod.string = str
+
+    def _ha_cv_string(value: Any) -> str:
+        """Mirror Home Assistant's cv.string: rejects None/dict, coerces lists/bools via str()."""
+        if value is None or isinstance(value, dict):
+            raise ValueError("invalid string")
+        return str(value)
+
+    cv_mod.string = _ha_cv_string
     cv_mod.boolean = bool
+    cv_mod.ensure_list = (
+        lambda value: []
+        if value is None
+        else (list(value) if isinstance(value, (list, tuple, set)) else [value])
+    )
 
     typing_mod = types.ModuleType("homeassistant.helpers.typing")
     typing_mod.ConfigType = dict[str, Any]

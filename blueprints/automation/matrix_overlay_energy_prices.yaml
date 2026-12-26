@@ -9,10 +9,10 @@ blueprint:
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_energy_prices.yaml
   description: |
     ## Summary
-    Visual energy price dashboard overlay for Logic Group Logic Group Matrix and ZDB5100 wall controllers that displays electricity spot prices for the current hour and the next 3 hours using color-coded LEDs. Activates on-demand via `logic_group_matrix_overlay`, locks buttons atomically, and restores permanent status LEDs immediately upon dismissal.
+    Visual energy price dashboard overlay for Logic Group Matrix ZRB5120 and ZDB5100 wall controllers that displays electricity spot prices for the current hour and the next 3 hours using color-coded LEDs. Activates on-demand via `logic_group_matrix_overlay`, locks buttons atomically, and restores permanent status LEDs immediately upon dismissal.
 
     ## Key features
-    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Supports both Logic Group Matrix ZRB5120 and ZDB5100 wall controllers.
     - Hourly electricity price analysis across 4 consecutive hours (buttons 1 to 4 represent T, T+1, T+2, T+3).
     - Hybrid price classification combining relative daily price distribution with optional absolute price thresholds.
     - Extreme day peak indicator and hardware-blinking for the day's lowest and highest price hours.

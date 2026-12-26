@@ -9,10 +9,10 @@ blueprint:
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_playlist_picker.yaml
   description: |
     ## Summary
-    Transient overlay for Logic Group Logic Group Matrix and ZDB5100 wall controllers that illuminates all 4 buttons in playlist-specific colors, allows instant selection of up to 4 music playlists, controls playback on a target media player, and restores status LEDs cleanly via the Logic Group Matrix integration.
+    Transient overlay for Logic Group Matrix ZRB5120 and ZDB5100 wall controllers that illuminates all 4 buttons in playlist-specific colors, allows instant selection of up to 4 music playlists, controls playback on a target media player, and restores status LEDs cleanly via the Logic Group Matrix integration.
 
     ## Key features
-    - Supports both Logic Group Logic Group Matrix and ZDB5100 wall controllers.
+    - Supports both Logic Group Matrix ZRB5120 and ZDB5100 wall controllers.
     - Single-call atomic button locking and CC 51 playlist color display via `logic_group_matrix.activate_overlay`.
     - Instant tactile hardware blink confirmation running in parallel with media playback startup.
     - Self-contained media playback with optional unjoin, startup volume, shuffle, and repeat mode.

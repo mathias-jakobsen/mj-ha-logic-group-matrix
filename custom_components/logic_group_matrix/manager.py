@@ -937,11 +937,20 @@ class MatrixManager:
                 )
 
         results = await asyncio.gather(*tasks) if tasks else []
+        sent = sum(item[0] for item in results)
+        skipped = sum(item[1] for item in results)
+        _LOGGER.debug(
+            "Committed status batch %s to %d devices (sent=%d, skipped=%d)",
+            batch_id,
+            len(device_ids),
+            sent,
+            skipped,
+        )
         return {
             "success": True,
             "devices_updated": len(device_ids),
-            "commands_sent": sum(item[0] for item in results),
-            "commands_skipped": sum(item[1] for item in results),
+            "commands_sent": sent,
+            "commands_skipped": skipped,
         }
 
     def _prune_expired_batches(self) -> None:

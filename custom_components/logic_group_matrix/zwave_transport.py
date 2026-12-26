@@ -381,16 +381,20 @@ class ZwaveLedTransport:
         worker = self._workers.get(device_id)
         if worker is None:
             worker = _DeviceWorkerState()
-            worker.task = asyncio.create_task(
-                self._device_worker_loop(device_id, worker),
-                name=f"logic_group_matrix_worker_{device_id}",
-            )
             self._workers[device_id] = worker
-        elif worker.task is None or worker.task.done():
-            worker.task = asyncio.create_task(
-                self._device_worker_loop(device_id, worker),
-                name=f"logic_group_matrix_worker_{device_id}",
-            )
+        if worker.task is None or worker.task.done():
+            task_name = f"logic_group_matrix_worker_{device_id}"
+            create_bg = getattr(self._hass, "async_create_background_task", None)
+            if callable(create_bg):
+                worker.task = create_bg(
+                    self._device_worker_loop(device_id, worker),
+                    name=task_name,
+                )
+            else:
+                worker.task = asyncio.create_task(
+                    self._device_worker_loop(device_id, worker),
+                    name=task_name,
+                )
         return worker
 
     async def _device_worker_loop(
@@ -435,6 +439,19 @@ class ZwaveLedTransport:
                             waiter.set_result(result)
         except asyncio.CancelledError:
             return
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception(
+                "Unhandled exception in Logic Group Matrix worker for device %s",
+                device_id,
+            )
+            while worker.high_queue:
+                job = worker.high_queue.popleft()
+                if job.future is not None and not job.future.done():
+                    job.future.set_result((0, 0))
+            for waiter in worker.status_waiters:
+                if not waiter.done():
+                    waiter.set_result((0, 0))
+            worker.status_waiters.clear()
 
     async def _execute_batch(
         self,
