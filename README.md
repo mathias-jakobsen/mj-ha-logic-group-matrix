@@ -93,17 +93,296 @@ Import any of the six companion blueprints directly into Home Assistant. To get 
 
 ## Actions and examples
 
-<details>
-<summary>Available service actions (10 actions)</summary>
+All 10 service actions can be called from **Developer Tools -> Actions**, automations, or scripts. Click any action below to expand its full parameter table, response data, and ready-to-paste YAML example.
 
-- `logic_group_matrix.set_led` — direct or status register LED updates with caching and diffing.
-- `logic_group_matrix.activate_overlay` — atomic button lock, failsafe timer, and high-priority overlay LEDs.
-- `logic_group_matrix.update_overlay` — update metadata, active buttons, and/or live LEDs of an active overlay.
-- `logic_group_matrix.deactivate_overlay` — release button lock, immediately restore cached status LEDs on touched buttons, and optionally fire `logic_group_matrix_overlay`.
-- `logic_group_matrix.clear_overlays` — release all active overlays across all controllers.
-- `logic_group_matrix.begin_status_batch` / `claim_status_buttons` / `commit_status_batch` — in-memory priority status LED batching.
-- `logic_group_matrix.configure_device` — model-safe hardware parameter setup (ZRB5120 Params `1–4`; ZDB5100 Param `1` only; plus Params `7`, `10`, `11–13`, and `20/28/36/44`).
-- `logic_group_matrix.set_global_rgb_level` — single-packet Parameter `14` global RGB brightness scaling.
+| Action | Response | Purpose |
+| :--- | :--- | :--- |
+| `logic_group_matrix.set_led` | Optional | Set RGB colors, brightness, mode, or hardware blinking on one or more switches. |
+| `logic_group_matrix.activate_overlay` | Optional | Lock buttons, start a failsafe watchdog, and display high-priority overlay LEDs. |
+| `logic_group_matrix.update_overlay` | Optional | Update locked buttons, metadata, or live LEDs on an active overlay. |
+| `logic_group_matrix.deactivate_overlay` | Optional | Unlock an active overlay and restore cached permanent status LEDs. |
+| `logic_group_matrix.clear_overlays` | None | Release all active overlays across all Matrix controllers. |
+| `logic_group_matrix.begin_status_batch` | Required | Start an in-memory priority status LED staging batch (`batch_id`). |
+| `logic_group_matrix.claim_status_buttons` | None | Assign unclaimed buttons inside an active status LED batch. |
+| `logic_group_matrix.commit_status_batch` | Optional | Update the shadow status cache and transmit only changed unlocked buttons. |
+| `logic_group_matrix.configure_device` | Optional | Apply model-safe Z-Wave hardware parameters (ZRB5120 / ZDB5100). |
+| `logic_group_matrix.set_global_rgb_level` | None | Set Parameter 14 master RGB brightness across all 4 buttons in one packet. |
+
+<details>
+<summary><code>logic_group_matrix.set_led</code> — Set LED colors, mode, and hardware blinking</summary>
+
+Controls RGB LED colors, permanent status registers, direct overrides, brightness, and hardware blinking via Z-Wave CC 51 with automatic caching and diffing.
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `device_id` | No* | — | Single Matrix Z-Wave device ID. (*Provide `device_id` or `device_ids`.) |
+| `device_ids` | No* | — | List of one or more Matrix Z-Wave device IDs. |
+| `leds` | No | — | Per-button map (`"1"`–`"4"`) to color preset names, `[r, g, b]` lists, or objects (`color`, `brightness`, `mode`, `blink`, `blink_interval`). |
+| `buttons` | No | `["1","2","3","4"]` | Buttons (`"1"`–`"4"`) to update when not using `leds`. |
+| `color_preset` | No | — | Named preset: `red`, `green`, `blue`, `yellow`, `cyan`, `magenta`, `purple`, `white`, `orange`, `off`, or `custom`. |
+| `rgb_color` | No | — | Custom `[red, green, blue]` list (`0`–`255` each) when `color_preset` is `custom` or omitted. |
+| `brightness` | No | `100` | LED brightness percentage (`0`–`100`). |
+| `mode` | No | `status_both` | Target CC 51 register: `status_both`, `status_on`, `status_off`, `override`, or `off`. |
+| `blink` | No | `false` | Enable hardware-level LED blinking. |
+| `blink_interval` | No | `5` | Blink half-period in `0.1 s` units (`1`–`15`, default `0.5 s`). |
+| `clear_unselected` | No | `false` | Turn off buttons not included in `buttons` or `leds`. |
+| `force` | No | `false` | Bypass LED cache diffing and always transmit. |
+
+**Response data** *(optional)*: Returns transmission counts (`sent`, `skipped_cache`, `skipped_overlay`).
+
+```yaml
+action: logic_group_matrix.set_led
+data:
+  device_id: <your_matrix_zwave_device_id>
+  leds:
+    "1":
+      color: green
+      brightness: 60
+      mode: status_both
+    "2":
+      color: [255, 140, 0]
+      brightness: 80
+      blink: true
+      blink_interval: 5
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.activate_overlay</code> — Start an interactive button overlay</summary>
+
+Atomically locks buttons in the overlay registry, starts a failsafe timeout watchdog, and sends temporary high-priority overlay LEDs.
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `device_id` | Yes | — | Target Matrix Z-Wave device ID. |
+| `overlay_type` | No | `default` | Identifier for the overlay session (for example `playlist_picker` or `generic`). |
+| `active_buttons` | No | Buttons in `leds` (or all 4) | Buttons (`"1"`–`"4"`) locked by this overlay. |
+| `leds` | No | — | Per-button temporary override LED map (`"1"`–`"4"`). |
+| `brightness` | No | `80` | Default LED brightness percentage (`0`–`100`) for overlay buttons. |
+| `blink` | No | `false` | Default hardware blink flag for overlay buttons. |
+| `blink_interval` | No | `5` | Default blink half-period in `0.1 s` units (`1`–`15`). |
+| `metadata` | No | `{}` | Optional key-value dictionary stored with the active overlay session. |
+| `failsafe_timeout` | No | Integration default (`300 s`) | Per-overlay failsafe unlock timeout in seconds (`0`–`3600`; `0` disables watchdog). |
+| `fire_event` | No | `false` | Emit a `logic_group_matrix_overlay` lifecycle event with `action: activate`. |
+
+**Response data** *(optional)*: Returns the active overlay session details (`device_id`, `overlay_type`, `active_buttons`).
+
+```yaml
+action: logic_group_matrix.activate_overlay
+data:
+  device_id: <your_matrix_zwave_device_id>
+  overlay_type: playlist_picker
+  active_buttons: ["1", "2", "3", "4"]
+  leds:
+    "1": blue
+    "2": green
+    "3": purple
+    "4": orange
+  brightness: 80
+  failsafe_timeout: 60
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.update_overlay</code> — Update an active overlay</summary>
+
+Updates metadata, locked buttons, or live LEDs on an already active overlay session without releasing the lock.
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `device_id` | Yes | — | Target Matrix Z-Wave device ID. |
+| `overlay_type` | No | Unchanged | Optional updated overlay type identifier. |
+| `active_buttons` | No | Unchanged | Optional updated list of locked buttons (`"1"`–`"4"`). |
+| `leds` | No | — | Optional per-button override LED updates sent at high priority. |
+| `brightness` | No | `80` | Default brightness percentage (`0`–`100`) for updated LEDs. |
+| `blink` | No | `false` | Default hardware blink flag for updated LEDs. |
+| `blink_interval` | No | `5` | Default blink half-period in `0.1 s` units (`1`–`15`). |
+| `metadata` | No | — | Optional dictionary merged into the active overlay metadata. |
+| `force` | No | `false` | Bypass LED cache diffing for this update. |
+
+**Response data** *(optional)*: Returns the updated overlay session summary.
+
+```yaml
+action: logic_group_matrix.update_overlay
+data:
+  device_id: <your_matrix_zwave_device_id>
+  leds:
+    "2":
+      color: green
+      blink: true
+  metadata:
+    selected_slot: 2
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.deactivate_overlay</code> — Exit an overlay and restore status LEDs</summary>
+
+Releases the overlay button lock on a controller and immediately restores cached permanent status LEDs on touched buttons without dark flashes.
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `device_id` | Yes | — | Target Matrix Z-Wave device ID. |
+| `restore_status_leds` | No | `true` | Immediately restore cached permanent status LEDs on endpoints touched by the overlay. |
+| `event_action` | No | `deactivate` | Action string emitted in `logic_group_matrix_overlay` (for example `deactivate`, `timeout`, or `playing`). |
+| `event_data` | No | `{}` | Optional extra key-value fields merged into the lifecycle event. |
+| `fire_event` | No | `true` | Emit a `logic_group_matrix_overlay` completion event. |
+
+**Response data** *(optional)*: Returns deactivation result (`success`, `restored_buttons`).
+
+```yaml
+action: logic_group_matrix.deactivate_overlay
+data:
+  device_id: <your_matrix_zwave_device_id>
+  restore_status_leds: true
+  event_action: deactivate
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.clear_overlays</code> — Clear all active overlays</summary>
+
+Releases every active overlay session across all Matrix controllers (useful on cleanup or mode changes).
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `restore_status_leds` | No | `true` | Immediately restore cached permanent status LEDs on all cleared controllers. |
+| `fire_event` | No | `true` | Emit `logic_group_matrix_overlay` deactivate events for each cleared controller. |
+
+```yaml
+action: logic_group_matrix.clear_overlays
+data:
+  restore_status_leds: true
+  fire_event: true
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.begin_status_batch</code> — Start a priority status LED batch</summary>
+
+Starts a temporary in-memory, first-claim-wins staging batch for evaluating multi-mode status LEDs cleanly without helper entities. Takes no parameters and requires `response_variable`.
+
+**Response data**: Returns `{"batch_id": "<id>"}` to pass into `claim_status_buttons` and `commit_status_batch`.
+
+```yaml
+action: logic_group_matrix.begin_status_batch
+response_variable: led_batch
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.claim_status_buttons</code> — Claim buttons inside a status LED batch</summary>
+
+Assigns unclaimed buttons (`"1"`–`"4"`) in an active status LED staging batch. Higher-priority calls claim buttons first; later calls skip already-claimed buttons.
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `batch_id` | Yes | — | Batch identifier returned by `logic_group_matrix.begin_status_batch`. |
+| `buttons` | No | — | Buttons (`"1"`–`"4"`) to claim for this priority mode. |
+| `color` | No | `off` | Color preset name (for example `red`, `green`, `blue`) or `[red, green, blue]` list. |
+| `brightness` | No | `50` | LED brightness percentage (`0`–`100`). |
+| `mode` | No | `status_both` | Hardware register mode: `status_both`, `status_on`, `status_off`, `override`, or `off`. |
+| `blink` | No | `false` | Enable hardware blinking for claimed buttons. |
+| `blink_interval` | No | `5` | Blink half-period in `0.1 s` units (`1`–`15`). |
+| `clear_unselected` | No | `false` | Claim all remaining unclaimed buttons as `off` (typically used on the final fallback step). |
+
+```yaml
+action: logic_group_matrix.claim_status_buttons
+data:
+  batch_id: "{{ led_batch.batch_id }}"
+  buttons: ["1", "2"]
+  color: red
+  brightness: 70
+  blink: true
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.commit_status_batch</code> — Commit and transmit a status LED batch</summary>
+
+Updates the shadow status LED cache for all target Matrix controllers and transmits only changed, unlocked buttons (buttons held by an active overlay are updated silently in shadow cache and restored when the overlay exits).
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `batch_id` | Yes | — | Batch identifier returned by `logic_group_matrix.begin_status_batch`. |
+| `device_id` | No* | — | Single target Matrix Z-Wave device ID. (*Provide `device_id` or `device_ids`.) |
+| `device_ids` | No* | — | List of one or more target Matrix Z-Wave device IDs. |
+| `force` | No | `false` | Bypass LED cache diffing and transmit all unlocked claimed buttons. |
+
+**Response data** *(optional)*: Returns per-device commit and packet-savings summary.
+
+```yaml
+action: logic_group_matrix.commit_status_batch
+data:
+  batch_id: "{{ led_batch.batch_id }}"
+  device_ids:
+    - <your_matrix_zwave_device_id_1>
+    - <your_matrix_zwave_device_id_2>
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.configure_device</code> — Model-safe Z-Wave hardware provisioning</summary>
+
+Applies safe Z-Wave configuration parameters per detected Matrix model (Parameters `1–4` on ZRB5120; Parameter `1` only on ZDB5100 so dimmer mode Parameter `4` is never overwritten).
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `device_id` | No* | — | Single target Matrix Z-Wave device ID. (*Provide `device_id` or `device_ids`.) |
+| `device_ids` | No* | — | List of one or more target Matrix Z-Wave device IDs. |
+| `decouple_outputs` | No | `true` | Decouple pushbuttons from internal relays (ZRB5120 Params `1–4`) or dimmer (ZDB5100 Param `1` only). |
+| `enable_central_scene` | No | `true` | Set Parameter `7 = 1` so button presses emit Central Scene events. |
+| `enable_enhanced_led` | No | `true` | Set Parameter `10 = 1` to unlock extended CC 51 `warmWhite` bitmask and hardware blinking. |
+| `disable_local_led_indication` | No | `false` | Set Parameters `20`, `28`, `36`, `44 = 0` to disable the built-in 5-second local press flash. |
+| `debounce_ms` | No | Unchanged (`50 ms`) | Optional Parameter `11` button debounce filter in ms (`10`–`2550`, step `10`). |
+| `press_threshold_ms` | No | Unchanged (`200 ms`) | Optional Parameter `12` press threshold in ms (`10`–`2550`, step `10`). |
+| `hold_threshold_ms` | No | Unchanged (`500 ms`) | Optional Parameter `13` hold threshold in ms (`10`–`2550`, step `10`). |
+
+**Response data** *(optional)*: Returns `{"success": true, "devices": {<device_id>: {"model": ..., "parameters_applied": ...}}}`.
+
+```yaml
+action: logic_group_matrix.configure_device
+data:
+  device_id: <your_matrix_zwave_device_id>
+  decouple_outputs: true
+  enable_central_scene: true
+  enable_enhanced_led: true
+  disable_local_led_indication: true
+```
+
+</details>
+
+<details>
+<summary><code>logic_group_matrix.set_global_rgb_level</code> — Set master RGB brightness (Parameter 14)</summary>
+
+Sets Parameter `14` (master red, green, and blue LED brightness across all 4 buttons) in a single Z-Wave packet per controller — ideal for day/night LED dimming.
+
+| Parameter | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `device_id` | No* | — | Single target Matrix Z-Wave device ID. (*Provide `device_id` or `device_ids`.) |
+| `device_ids` | No* | — | List of one or more target Matrix Z-Wave device IDs. |
+| `red` | Yes | `255` | Global red channel scaling (`0`–`255`). |
+| `green` | Yes | `255` | Global green channel scaling (`0`–`255`). |
+| `blue` | Yes | `255` | Global blue channel scaling (`0`–`255`). |
+
+```yaml
+action: logic_group_matrix.set_global_rgb_level
+data:
+  device_ids:
+    - <your_matrix_zwave_device_id_1>
+    - <your_matrix_zwave_device_id_2>
+  red: 60
+  green: 60
+  blue: 60
+```
 
 </details>
 
