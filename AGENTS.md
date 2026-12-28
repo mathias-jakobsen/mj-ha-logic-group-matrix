@@ -58,7 +58,7 @@ This integration targets Home Assistant **Integration Quality Scale Platinum** (
   python3 scripts/validate.py
   python3 -m unittest discover -s tests -v
   ```
-  This verifies Python syntax and `from __future__ import annotations`, `manifest.json` and `hacs.json` metadata, 100 % EN/DA translation parity (`strings.json`, `translations/en.json`, `translations/da.json`), local `brand/` PNG dimensions (`256x256` and `512x512` RGBA), zero emojis across the repository, and unit test regressions.
+  This verifies Python syntax and `from __future__ import annotations`, `manifest.json` and `hacs.json` metadata, 100 % EN/DA translation parity (`strings.json`, `translations/en.json`, `translations/da.json`), local `brand/` PNG dimensions (`256x256` and `512x512` RGBA), GitHub documentation compliance (`README.md` header/badges/HACS button/sections/Sentence case, root `LICENSE`, and no duplicate nested `README.md` per the workspace `.agents/rules/github-documentation.md` standard), zero emojis across the repository, and unit test regressions.
 - **GitHub Actions**:
   - `.github/workflows/validate.yaml` enforces `hassfest`, `hacs/action`, `python3 scripts/validate.py`, and unit tests on pushes and pull requests.
   - `.github/workflows/release.yaml` automatically extracts the matching version section from `CHANGELOG.md` via `scripts/extract_release_notes.py` (including a compare link to the previous tag) and publishes the GitHub / HACS release on every `v*` tag (marking `*-*` tags such as `-beta01` or `-rc01` as pre-releases).
