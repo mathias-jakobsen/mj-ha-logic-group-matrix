@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2.0.2] - 2026-12-29
+
+### Improved
+- **Home Assistant Marketplace categories:** Added official Home Assistant integration categories (`buttons_remotes`, `plugs_switches`, `lighting.led_strips_controllers`) to `manifest.json` for HACS and Marketplace validation compliance.
+
 ## [v2.0.1] - 2026-12-29
 
 ### Fixed
