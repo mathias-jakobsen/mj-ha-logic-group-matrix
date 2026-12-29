@@ -8,7 +8,6 @@ import pathlib
 import py_compile
 import re
 import struct
-import sys
 
 import yaml
 

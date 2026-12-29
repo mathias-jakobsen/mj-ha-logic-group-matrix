@@ -46,7 +46,6 @@ class MatrixOverlayActiveBinarySensor(MatrixDeviceEntity, BinarySensorEntity):
     """Binary sensor indicating whether a transient overlay is active on a Matrix controller."""
 
     _attr_translation_key = "overlay_active"
-    _attr_icon = "mdi:layers-triple-outline"
 
     def __init__(
         self,
@@ -60,8 +59,8 @@ class MatrixOverlayActiveBinarySensor(MatrixDeviceEntity, BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        """Return True while the underlying Matrix device is present in the registry."""
-        return self._matrix_device_id in self._manager.devices
+        """Return True while the Matrix controller is discovered and reachable."""
+        return self._manager.is_device_available(self._matrix_device_id)
 
     @property
     def is_on(self) -> bool:

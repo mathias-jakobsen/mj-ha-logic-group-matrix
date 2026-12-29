@@ -87,26 +87,31 @@
     "integration_not_loaded": {
       "message": "Logic Group Matrix is not configured or not loaded."
     },
+    "zwave_js_not_ready": {
+      "message": "Z-Wave JS is not loaded yet."
+    },
     "missing_device_id": {
       "message": "At least one Matrix Z-Wave device ID must be specified."
+    },
+    "multiple_devices_not_supported": {
+      "message": "This action targets a single Logic Group Matrix controller; provide exactly one device ID."
     },
     "invalid_batch_id": {
       "message": "Status LED batch '{batch_id}' does not exist or has expired."
     },
     "unsupported_device": {
       "message": "Device '{device_id}' is not a supported Logic Group Matrix controller (ZRB5120 or ZDB5100)."
+    },
+    "zwave_transmission_failed": {
+      "message": "Failed sending Z-Wave command to Matrix device '{device_id}': {error}"
     }
   },
   "services": {
     "set_led": {
       "name": "Set LED",
-      "description": "Control RGB LED colors, status registers, hardware blinking, and brightness on Logic Group Matrix wall controllers via CC 51.",
+      "description": "Control RGB LED colors, status registers, hardware blinking, and brightness on one or more Logic Group Matrix wall controllers via CC 51.",
       "fields": {
         "device_id": {
-          "name": "Matrix device",
-          "description": "Single Logic Group Matrix Z-Wave device."
-        },
-        "device_ids": {
           "name": "Matrix devices",
           "description": "One or more Logic Group Matrix Z-Wave devices."
         },
@@ -117,6 +122,10 @@
         "buttons": {
           "name": "Buttons",
           "description": "Buttons (1 to 4) to update when not using the per-button LED map."
+        },
+        "color": {
+          "name": "Color",
+          "description": "Flexible color value for YAML or templates: preset name, [red, green, blue] list, or false to turn off. Takes precedence over color_preset and rgb_color."
         },
         "color_preset": {
           "name": "Color preset",
@@ -132,7 +141,7 @@
         },
         "mode": {
           "name": "LED mode",
-          "description": "Target CC 51 hardware register mode."
+          "description": "Target CC 51 hardware register mode. Permanent status modes (status_both, status_on, status_off) also set Bit 4 so LEDs update visibly right away."
         },
         "blink": {
           "name": "Hardware blink",
@@ -158,7 +167,7 @@
       "fields": {
         "device_id": {
           "name": "Matrix device",
-          "description": "Target Logic Group Matrix Z-Wave device."
+          "description": "Single target Logic Group Matrix Z-Wave device."
         },
         "overlay_type": {
           "name": "Overlay type",
@@ -204,7 +213,7 @@
       "fields": {
         "device_id": {
           "name": "Matrix device",
-          "description": "Target Logic Group Matrix Z-Wave device."
+          "description": "Single target Logic Group Matrix Z-Wave device."
         },
         "overlay_type": {
           "name": "Overlay type",
@@ -242,11 +251,11 @@
     },
     "deactivate_overlay": {
       "name": "Deactivate overlay",
-      "description": "Release an active overlay lock and immediately restore cached permanent status LEDs on touched buttons.",
+      "description": "Release active overlay locks on one or more Matrix controllers and immediately restore cached permanent status LEDs on touched buttons.",
       "fields": {
         "device_id": {
-          "name": "Matrix device",
-          "description": "Target Logic Group Matrix Z-Wave device."
+          "name": "Matrix devices",
+          "description": "One or more target Logic Group Matrix Z-Wave devices."
         },
         "restore_status_leds": {
           "name": "Restore status LEDs",
@@ -331,10 +340,6 @@
           "description": "Identifier returned by begin_status_batch."
         },
         "device_id": {
-          "name": "Matrix device",
-          "description": "Single target Logic Group Matrix device."
-        },
-        "device_ids": {
           "name": "Matrix devices",
           "description": "One or more target Logic Group Matrix devices."
         },
@@ -349,10 +354,6 @@
       "description": "Apply model-safe Z-Wave configuration parameters for Matrix ZRB5120 (Params 1-4) or ZDB5100 (Param 1 only) plus Central Scene and enhanced LED control.",
       "fields": {
         "device_id": {
-          "name": "Matrix device",
-          "description": "Single target Logic Group Matrix device."
-        },
-        "device_ids": {
           "name": "Matrix devices",
           "description": "One or more target Logic Group Matrix devices."
         },
@@ -391,10 +392,6 @@
       "description": "Set Parameter 14 (common red, green, and blue master brightness across all 4 buttons) in a single Z-Wave packet per controller.",
       "fields": {
         "device_id": {
-          "name": "Matrix device",
-          "description": "Single target Logic Group Matrix device."
-        },
-        "device_ids": {
           "name": "Matrix devices",
           "description": "One or more target Logic Group Matrix devices."
         },

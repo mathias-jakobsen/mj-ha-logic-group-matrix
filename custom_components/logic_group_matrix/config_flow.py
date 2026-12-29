@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -21,6 +19,7 @@ from homeassistant.helpers.selector import (
     NumberSelectorConfig,
     NumberSelectorMode,
 )
+import voluptuous as vol
 
 from .const import (
     CONF_FAILSAFE_TIMEOUT_SECONDS,
@@ -128,7 +127,7 @@ def _count_discovered_matrix_devices(hass: HomeAssistant) -> int:
     )
 
 
-class MatrixConfigFlow(ConfigFlow, domain=DOMAIN):
+class MatrixConfigFlow(ConfigFlow, domain=DOMAIN):  # type: ignore[call-arg]
     """Handle a config flow for Logic Group Matrix."""
 
     VERSION = 1

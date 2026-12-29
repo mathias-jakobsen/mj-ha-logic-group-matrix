@@ -1,17 +1,12 @@
 set_led:
   fields:
     device_id:
-      required: false
+      required: true
       selector:
         device:
-          integration: zwave_js
-          manufacturer: Logic Group
-    device_ids:
-      required: false
-      selector:
-        device:
-          integration: zwave_js
-          manufacturer: Logic Group
+          filter:
+            - integration: zwave_js
+              manufacturer: Logic Group
           multiple: true
     leds:
       required: false
@@ -32,6 +27,10 @@ set_led:
             - "2"
             - "3"
             - "4"
+    color:
+      required: false
+      selector:
+        object:
     color_preset:
       required: false
       selector:
@@ -103,8 +102,9 @@ activate_overlay:
       required: true
       selector:
         device:
-          integration: zwave_js
-          manufacturer: Logic Group
+          filter:
+            - integration: zwave_js
+              manufacturer: Logic Group
     overlay_type:
       required: false
       default: default
@@ -171,8 +171,9 @@ update_overlay:
       required: true
       selector:
         device:
-          integration: zwave_js
-          manufacturer: Logic Group
+          filter:
+            - integration: zwave_js
+              manufacturer: Logic Group
     overlay_type:
       required: false
       selector:
@@ -230,8 +231,10 @@ deactivate_overlay:
       required: true
       selector:
         device:
-          integration: zwave_js
-          manufacturer: Logic Group
+          filter:
+            - integration: zwave_js
+              manufacturer: Logic Group
+          multiple: true
     restore_status_leds:
       required: false
       default: true
@@ -335,17 +338,12 @@ commit_status_batch:
       selector:
         text:
     device_id:
-      required: false
+      required: true
       selector:
         device:
-          integration: zwave_js
-          manufacturer: Logic Group
-    device_ids:
-      required: false
-      selector:
-        device:
-          integration: zwave_js
-          manufacturer: Logic Group
+          filter:
+            - integration: zwave_js
+              manufacturer: Logic Group
           multiple: true
     force:
       required: false
@@ -356,17 +354,12 @@ commit_status_batch:
 configure_device:
   fields:
     device_id:
-      required: false
+      required: true
       selector:
         device:
-          integration: zwave_js
-          manufacturer: Logic Group
-    device_ids:
-      required: false
-      selector:
-        device:
-          integration: zwave_js
-          manufacturer: Logic Group
+          filter:
+            - integration: zwave_js
+              manufacturer: Logic Group
           multiple: true
     decouple_outputs:
       required: false
@@ -385,7 +378,7 @@ configure_device:
         boolean:
     disable_local_led_indication:
       required: false
-      default: false
+      default: true
       selector:
         boolean:
     debounce_ms:
@@ -416,17 +409,12 @@ configure_device:
 set_global_rgb_level:
   fields:
     device_id:
-      required: false
+      required: true
       selector:
         device:
-          integration: zwave_js
-          manufacturer: Logic Group
-    device_ids:
-      required: false
-      selector:
-        device:
-          integration: zwave_js
-          manufacturer: Logic Group
+          filter:
+            - integration: zwave_js
+              manufacturer: Logic Group
           multiple: true
     red:
       required: true

@@ -9,23 +9,24 @@ blueprint:
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_energy_prices.yaml
   description: |
     ## Summary
-    Visual energy price dashboard overlay for Logic Group Matrix ZRB5120 and ZDB5100 wall controllers that displays electricity spot prices for the current hour and the next 3 hours using color-coded LEDs. Activates on-demand via `logic_group_matrix_overlay`, locks buttons atomically, and restores permanent status LEDs immediately upon dismissal.
+    Universal electricity price overlay for Logic Group Matrix ZRB5120 and ZDB5100 wall controllers that displays spot prices for the current and next 3 intervals (hourly or 15-minute slots) using color-coded LEDs. Works with any electricity price integration (Danish Energy Prices, HACS Nord Pool, Home Assistant Core Nord Pool, Energi Data Service, ENTSO-E, Amber Electric, Tibber, or custom sensors). Activates on-demand via `logic_group_matrix_overlay`, locks buttons atomically, and restores permanent status LEDs immediately upon dismissal.
 
     ## Key features
     - Supports both Logic Group Matrix ZRB5120 and ZDB5100 wall controllers.
-    - Hourly electricity price analysis across 4 consecutive hours (buttons 1 to 4 represent T, T+1, T+2, T+3).
-    - Hybrid price classification combining relative daily price distribution with optional absolute price thresholds.
-    - Extreme day peak indicator and hardware-blinking for the day's lowest and highest price hours.
-    - Automatic midnight rollover into tomorrow's dataset when available.
+    - Universal price ingestion: auto-detects common sensor attribute schemas (`raw_today`/`today`/`prices_today`/`forecasts`/`prices` with `price`/`value`/`total`/`per_kwh` keys), supports custom attribute overrides, and natively supports Home Assistant Core Nord Pool (`nordpool.get_prices_for_date`).
+    - Automatic daily min/max derivation when the sensor does not expose min/max attributes.
+    - Selectable 1-hour (`T, +1h, +2h, +3h`) or 15-minute (`T, +15m, +30m, +45m`) preview intervals with DST-safe timestamp matching.
+    - Hybrid price classification combining relative daily price distribution with currency-agnostic optional absolute thresholds.
+    - Extreme day peak indicator and hardware-blinking for the day's lowest and highest price intervals.
     - Single-call overlay activation (`logic_group_matrix.activate_overlay`) and instant shadow-cache restoration (`logic_group_matrix.deactivate_overlay`) with zero dark flash.
 
     ## Requirements
     - Home Assistant 2026.3.0 or newer.
     - Logic Group Matrix custom integration (`logic_group_matrix`).
-    - Integration providing spot price attributes (such as `danish_energy_prices`).
+    - An electricity price sensor or the Home Assistant Core Nord Pool integration.
 
     ## Usage notes
-    - Assign to target Logic Group Matrix wall controllers and configure display duration and price thresholds.
+    - Assign to target Logic Group Matrix wall controllers and configure your price source, display duration, and optional thresholds.
     - Ensure outputs are decoupled and Parameter 10 is set to 1 (via `logic_group_matrix.configure_device`).
     <details>
     <summary>Event specification: On-demand overlay activation (logic_group_matrix_overlay)</summary>
@@ -38,13 +39,11 @@ blueprint:
 
     ### Example: Dispatching energy prices overlay activation
     ```yaml
-    action: homeassistant.fire_event
-    data:
-      event_type: logic_group_matrix_overlay
-      event_data:
-        action: activate
-        overlay_type: energy_prices
-        device_id: "<your_matrix_device_id>"
+    event: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: energy_prices
+      device_id: "<your_matrix_device_id>"
     ```
     </details>
   domain: automation
@@ -64,13 +63,14 @@ blueprint:
       input:
         input_zwave_devices:
           name: Logic Group Matrix devices
-          description: Select target Logic Group Matrix wall switches to display the energy prices overlay.
+          description: Select target Logic Group Matrix wall switches to display the energy prices overlay (leave empty to allow any Matrix controller).
           default: []
           selector:
             device:
               multiple: true
-              integration: zwave_js
-              manufacturer: Logic Group
+              filter:
+                - integration: zwave_js
+                  manufacturer: Logic Group
 
     #--- Section: Overlays --------------#
     section_overlays:
@@ -79,7 +79,6 @@ blueprint:
       description: Overlay registration and LED brightness controls.
       collapsed: true
       input:
-
         input_overlay_brightness:
           name: Overlay LED brightness (%)
           description: LED brightness percentage for buttons while the energy prices overlay is active.
@@ -164,27 +163,79 @@ blueprint:
                 - label: "Button 3 (bottom left)"
                   value: "3"
                 - label: "Button 4 (bottom right)"
-                  value: "4" 
+                  value: "4"
 
-    #--- Section: Energy Prices --------------#
+    #--- Section: Energy prices --------------#
     section_energy:
       name: Energy prices
       icon: mdi:flash
-      description: Price tier thresholds, indicators, and color configuration.
+      description: Electricity price source, time interval, thresholds, and indicator colors.
       collapsed: false
       input:
+        input_price_source:
+          name: Price data source
+          description: Choose whether prices are read from a sensor entity (auto-detecting common integrations) or fetched via the Home Assistant Core Nord Pool action.
+          default: sensor
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Sensor attributes (auto-detect)"
+                  value: sensor
+                - label: "Home Assistant Nord Pool action"
+                  value: nordpool_action
+
         input_energy_sensor:
           name: Energy price sensor
-          description: Entity providing electricity spot prices and daily statistics (typically sensor.danish_energy_prices_current_price).
-          default: sensor.danish_energy_prices_current_price
+          description: Electricity price sensor entity providing forecast attributes (used when Price data source is Sensor attributes).
+          default: ""
           selector:
             entity:
               filter:
-                domain: sensor
+                - domain: sensor
+
+        input_nordpool_config_entry:
+          name: Nord Pool integration entry (optional)
+          description: Home Assistant Core Nord Pool configuration entry (used only when Price data source is Home Assistant Nord Pool action).
+          default: ""
+          selector:
+            config_entry:
+              integration: nordpool
+
+        input_nordpool_area:
+          name: Nord Pool market area override (optional)
+          description: Optional market area code (for example DK1, DK2, SE3, NL) when using the Nord Pool action. Leave empty to use the entry default.
+          default: ""
+          selector:
+            text: {}
+
+        input_nordpool_price_divisor:
+          name: Nord Pool price divisor
+          description: Divide Nord Pool action prices by this factor (default 1000 converts currency/MWh to currency/kWh).
+          default: 1000
+          selector:
+            number:
+              min: 1
+              max: 10000
+              step: 1
+              mode: box
+
+        input_slot_interval:
+          name: Time slot interval
+          description: Interval step represented by buttons 1 to 4.
+          default: hourly
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "1 hour (T, +1h, +2h, +3h)"
+                  value: hourly
+                - label: "15 minutes (T, +15m, +30m, +45m)"
+                  value: quarter_hourly
 
         input_threshold_low_ratio:
           name: Low price threshold ratio
-          description: Maximum price ratio (0.0 to 1.0) compared to the daily price span to classify as cheap/green.
+          description: Maximum price ratio (0.0 to 1.0) compared to the daily price span to classify as cheap/low.
           default: 0.33
           selector:
             number:
@@ -195,7 +246,7 @@ blueprint:
 
         input_threshold_high_ratio:
           name: High price threshold ratio
-          description: Minimum price ratio (0.0 to 1.0) compared to the daily price span to classify as expensive/red.
+          description: Minimum price ratio (0.0 to 1.0) compared to the daily price span to classify as expensive/high.
           default: 0.66
           selector:
             number:
@@ -206,7 +257,7 @@ blueprint:
 
         input_absolute_low_price:
           name: Absolute low price threshold
-          description: Prices at or below this value are always classified as low/green regardless of the daily price span. Select Disabled, an entity helper, or a static numeric value.
+          description: Prices at or below this value are always classified as low regardless of the daily price span. Uses the same currency/unit as your price source.
           default:
             active_choice: Disabled
             Disabled: true
@@ -228,15 +279,14 @@ blueprint:
                 Static:
                   selector:
                     number:
-                      min: -2.0
-                      max: 15.0
-                      step: 0.05
-                      unit_of_measurement: DKK/kWh
+                      min: -1000.0
+                      max: 10000.0
+                      step: 0.01
                       mode: box
 
         input_absolute_medium_price:
           name: Absolute medium price threshold
-          description: Prices at or above this value are classified as at least medium/yellow (never green) regardless of the daily price span. Select Disabled, an entity helper, or a static numeric value.
+          description: Prices at or above this value are classified as at least medium (never low) regardless of the daily price span. Uses the same currency/unit as your price source.
           default:
             active_choice: Disabled
             Disabled: true
@@ -258,15 +308,14 @@ blueprint:
                 Static:
                   selector:
                     number:
-                      min: -2.0
-                      max: 15.0
-                      step: 0.05
-                      unit_of_measurement: DKK/kWh
+                      min: -1000.0
+                      max: 10000.0
+                      step: 0.01
                       mode: box
 
         input_absolute_high_price:
           name: Absolute high price threshold
-          description: Prices at or above this value are always classified as high/red regardless of the daily price span. When both the day's lowest and highest prices meet or exceed this threshold, the day's peak hour uses the extreme peak color.
+          description: Prices at or above this value are always classified as high regardless of the daily price span. When both the day's lowest and highest prices meet or exceed this threshold, the day's peak uses the extreme peak color.
           default:
             active_choice: Disabled
             Disabled: true
@@ -288,15 +337,14 @@ blueprint:
                 Static:
                   selector:
                     number:
-                      min: -2.0
-                      max: 15.0
-                      step: 0.05
-                      unit_of_measurement: DKK/kWh
+                      min: -1000.0
+                      max: 10000.0
+                      step: 0.01
                       mode: box
 
         input_color_low:
           name: Low price color
-          description: Indicator color for hours with cheap electricity.
+          description: Indicator color for intervals with cheap electricity.
           default:
             active_choice: Preset
             Preset: "green"
@@ -326,7 +374,7 @@ blueprint:
 
         input_color_medium:
           name: Medium price color
-          description: Indicator color for hours with average electricity prices.
+          description: Indicator color for intervals with average electricity prices.
           default:
             active_choice: Preset
             Preset: "yellow"
@@ -354,7 +402,7 @@ blueprint:
 
         input_color_high:
           name: High price color
-          description: Indicator color for hours with expensive electricity.
+          description: Indicator color for intervals with expensive electricity.
           default:
             active_choice: Preset
             Preset: "red"
@@ -384,7 +432,7 @@ blueprint:
 
         input_color_extreme:
           name: Extreme peak price color
-          description: Extraordinary indicator color for the day's highest price hour when both the daily lowest and highest prices are at or above the absolute high price threshold.
+          description: Extraordinary indicator color for the day's highest price interval when both the daily lowest and highest prices are at or above the absolute high price threshold.
           default:
             active_choice: Preset
             Preset: "magenta"
@@ -414,14 +462,14 @@ blueprint:
 
         input_blink_lowest_price:
           name: Blink on daily lowest price
-          description: Hardware blink button LED when an hour matches the day's lowest electricity price.
+          description: Hardware blink button LED when an interval matches the day's lowest electricity price.
           default: true
           selector:
             boolean: {}
 
         input_blink_highest_price:
           name: Blink on daily highest price
-          description: Hardware blink button LED when an hour matches the day's highest electricity price.
+          description: Hardware blink button LED when an interval matches the day's highest electricity price.
           default: true
           selector:
             boolean: {}
@@ -430,14 +478,41 @@ blueprint:
     section_advanced:
       name: Advanced
       icon: mdi:cog-outline
-      description: Technical parameters and overlay type identifier for advanced integrations.
+      description: Overlay type identifier and optional custom sensor attribute overrides.
       collapsed: true
       input:
-
         input_overlay_type:
           name: Overlay type identifier
           description: "Unique identifier for this overlay type (default: energy_prices). Used for active overlays registry and lifecycle events."
           default: "energy_prices"
+          selector:
+            text: {}
+
+        input_attr_today:
+          name: Custom today prices attribute (optional)
+          description: Override the attribute name containing today's price list. Leave empty to auto-detect (raw_today, prices_today, today, forecasts, prices, data, rates).
+          default: ""
+          selector:
+            text: {}
+
+        input_attr_tomorrow:
+          name: Custom tomorrow prices attribute (optional)
+          description: Override the attribute name containing tomorrow's price list. Leave empty to auto-detect (raw_tomorrow, prices_tomorrow, tomorrow).
+          default: ""
+          selector:
+            text: {}
+
+        input_attr_price_key:
+          name: Custom price field key (optional)
+          description: Override the dictionary key containing the numeric price inside each list item. Leave empty to auto-detect (price, value, total, per_kwh, value_inc_vat, spot_price, price_per_kwh).
+          default: ""
+          selector:
+            text: {}
+
+        input_attr_time_key:
+          name: Custom timestamp field key (optional)
+          description: Override the dictionary key containing the slot start timestamp inside each list item. Leave empty to auto-detect (start, hour, startsAt, start_time, time, from).
+          default: ""
           selector:
             text: {}
 
@@ -476,7 +551,12 @@ trigger_variables:
   config_dismiss_manual_enable:    !input input_dismiss_manual_enable
   config_dismiss_gestures:         !input input_dismiss_gestures
   config_dismiss_buttons:          !input input_dismiss_buttons
+  config_price_source:             !input input_price_source
   config_energy_sensor:            !input input_energy_sensor
+  config_nordpool_config_entry:    !input input_nordpool_config_entry
+  config_nordpool_area:            !input input_nordpool_area
+  config_nordpool_price_divisor:   !input input_nordpool_price_divisor
+  config_slot_interval:            !input input_slot_interval
   config_threshold_low_ratio:      !input input_threshold_low_ratio
   config_threshold_high_ratio:     !input input_threshold_high_ratio
   config_absolute_low_price:       !input input_absolute_low_price
@@ -489,7 +569,10 @@ trigger_variables:
   config_blink_lowest_price:       !input input_blink_lowest_price
   config_blink_highest_price:      !input input_blink_highest_price
   config_overlay_type:             !input input_overlay_type
-  config_debug_enable:             !input input_debug_enable
+  config_attr_today:               !input input_attr_today
+  config_attr_tomorrow:            !input input_attr_tomorrow
+  config_attr_price_key:           !input input_attr_price_key
+  config_attr_time_key:            !input input_attr_time_key
 
 #-----------------------------------------------------------#
 #      Triggers
@@ -509,10 +592,12 @@ triggers:
 variables:
   is_system_lifecycle_trigger: >-
     {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  overlays_sensor_entity_id: >-
+    {{ integration_entities('logic_group_matrix') | select('match', '^sensor\\.') | list | first | default('sensor.logic_group_matrix_active_overlays', true) }}
   target_device_id: >-
     {% if trigger is defined and trigger is not none and trigger.platform == 'event' and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
       {{ trigger.event.data.device_id }}
-    {% elif config_zwave_devices is defined and config_zwave_devices is iterable and config_zwave_devices | count > 0 %}
+    {% elif config_zwave_devices is defined and config_zwave_devices is iterable and config_zwave_devices is not string and config_zwave_devices | count > 0 %}
       {{ config_zwave_devices | first }}
     {% else %}
       ""
@@ -540,7 +625,7 @@ conditions:
               {% if target_device_id == '' %}
                 {{ false }}
               {% else %}
-                {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
                 {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
                 {{ target_device_id not in active_overlays }}
               {% endif %}
@@ -560,20 +645,67 @@ actions:
         action: logger.set_level
         enabled: !input input_debug_enable
         data: "{{ {'logic_group_matrix_overlay_energy_prices.' ~ (this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default'): 'debug'} }}"
-      - alias: "Repeat: Release any active overlay on configured controllers"
-        repeat:
-          for_each: >-
-            {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
-          sequence:
-            - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
-              action: logic_group_matrix.deactivate_overlay
-              continue_on_error: true
-              data:
-                device_id: "{{ repeat.item }}"
-                restore_status_leds: true
-                fire_event: false
+      - alias: "Variables: Resolve controllers to deactivate on lifecycle recovery"
+        variables:
+          cleanup_device_ids: >-
+            {% set configured = config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) %}
+            {% if configured | count > 0 %}
+              {{ configured }}
+            {% else %}
+              {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
+              {% set ns = namespace(ids=[]) %}
+              {% if active_overlays is mapping %}
+                {% for dev_id, session in active_overlays.items() %}
+                  {% if session is mapping and session.overlay_type | default('') == config_overlay_type %}
+                    {% set ns.ids = ns.ids + [dev_id] %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+              {{ ns.ids }}
+            {% endif %}
+      - alias: "Overlay: Release any active overlay on target controllers"
+        if:
+          - alias: "Verify: At least one controller is queued for cleanup"
+            condition: template
+            value_template: "{{ cleanup_device_ids | count > 0 }}"
+        then:
+          - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
+            action: logic_group_matrix.deactivate_overlay
+            continue_on_error: true
+            data:
+              device_id: "{{ cleanup_device_ids }}"
+              restore_status_leds: true
+              fire_event: false
       - alias: "Stop: Complete system lifecycle recovery"
         stop: "System lifecycle recovery completed"
+
+  #--- Optional Home Assistant Core Nord Pool Fetch ---#
+  - alias: "Nord Pool: Fetch today and tomorrow prices via action when configured"
+    if:
+      - alias: "Verify: Price source is Home Assistant Core Nord Pool action"
+        condition: template
+        value_template: "{{ config_price_source == 'nordpool_action' and (config_nordpool_config_entry | default('', true) | string | trim) != '' }}"
+    then:
+      - alias: "Nord Pool: Fetch today price slots"
+        action: nordpool.get_prices_for_date
+        continue_on_error: true
+        response_variable: nordpool_today_response
+        data: >-
+          {% set payload = {'config_entry': config_nordpool_config_entry, 'date': now().date() | string} %}
+          {% if (config_nordpool_area | default('', true) | string | trim) != '' %}
+            {% set payload = dict(payload, areas=config_nordpool_area | trim) %}
+          {% endif %}
+          {{ payload }}
+      - alias: "Nord Pool: Fetch tomorrow price slots"
+        action: nordpool.get_prices_for_date
+        continue_on_error: true
+        response_variable: nordpool_tomorrow_response
+        data: >-
+          {% set payload = {'config_entry': config_nordpool_config_entry, 'date': (now().date() + timedelta(days=1)) | string} %}
+          {% if (config_nordpool_area | default('', true) | string | trim) != '' %}
+            {% set payload = dict(payload, areas=config_nordpool_area | trim) %}
+          {% endif %}
+          {{ payload }}
 
   #--- Step-level variables ---#
   - alias: "Variables: Resolve energy pricing configuration and button LED states"
@@ -631,76 +763,321 @@ actions:
         {% endif %}
 
         {% set current_time = now() %}
-        {% set today_price_list = state_attr(config_energy_sensor, 'today') or state_attr(config_energy_sensor, 'raw_today') | default([], true) %}
-        {% set tomorrow_price_list = state_attr(config_energy_sensor, 'tomorrow') or state_attr(config_energy_sensor, 'raw_tomorrow') | default([], true) %}
-        {% set today_minimum_raw = state_attr(config_energy_sensor, 'today_min') %}
-        {% set today_maximum_raw = state_attr(config_energy_sensor, 'today_max') %}
-        {% set tomorrow_minimum_raw = state_attr(config_energy_sensor, 'tomorrow_min') %}
-        {% set tomorrow_maximum_raw = state_attr(config_energy_sensor, 'tomorrow_max') %}
+        {% set is_quarter_hourly_mode = (config_slot_interval | default('hourly')) == 'quarter_hourly' %}
+        {% set custom_price_key = config_attr_price_key | default('', true) | string | trim %}
+        {% set custom_time_key = config_attr_time_key | default('', true) | string | trim %}
+        {% set price_keys = ([custom_price_key] if custom_price_key != '' else []) + ['price', 'value', 'total', 'per_kwh', 'value_inc_vat', 'spot_price', 'price_per_kwh'] %}
+        {% set time_keys = ([custom_time_key] if custom_time_key != '' else []) + ['start', 'hour', 'startsAt', 'start_time', 'time', 'from'] %}
+        {% set end_keys = ['end', 'end_time', 'endsAt', 'to'] %}
 
-        {% set today_minimum_price = (today_minimum_raw.price if (today_minimum_raw is mapping and today_minimum_raw.price is defined) else today_minimum_raw) | float(0.0) %}
-        {% set today_maximum_price = (today_maximum_raw.price if (today_maximum_raw is mapping and today_maximum_raw.price is defined) else today_maximum_raw) | float(1.0) %}
-        {% set tomorrow_minimum_price = (tomorrow_minimum_raw.price if (tomorrow_minimum_raw is mapping and tomorrow_minimum_raw.price is defined) else tomorrow_minimum_raw) | float(today_minimum_price) %}
-        {% set tomorrow_maximum_price = (tomorrow_maximum_raw.price if (tomorrow_maximum_raw is mapping and tomorrow_maximum_raw.price is defined) else tomorrow_maximum_raw) | float(today_maximum_price) %}
+        {% set src = namespace(today_raw=[], tomorrow_raw=[], price_divisor=1.0, today_min_attr=none, today_max_attr=none, tomorrow_min_attr=none, tomorrow_max_attr=none, fallback_current_price=none) %}
+
+        {% if config_price_source == 'nordpool_action' %}
+          {% set src.price_divisor = config_nordpool_price_divisor | float(1000.0) %}
+          {% if src.price_divisor <= 0 %}
+            {% set src.price_divisor = 1000.0 %}
+          {% endif %}
+          {% set area_override = config_nordpool_area | default('', true) | string | trim %}
+          {% if nordpool_today_response is defined and nordpool_today_response is mapping and nordpool_today_response | count > 0 %}
+            {% set selected_area = area_override if (area_override != '' and area_override in nordpool_today_response) else (nordpool_today_response.keys() | list | first) %}
+            {% set src.today_raw = nordpool_today_response.get(selected_area, []) | default([], true) %}
+          {% endif %}
+          {% if nordpool_tomorrow_response is defined and nordpool_tomorrow_response is mapping and nordpool_tomorrow_response | count > 0 %}
+            {% set selected_area_tmr = area_override if (area_override != '' and area_override in nordpool_tomorrow_response) else (nordpool_tomorrow_response.keys() | list | first) %}
+            {% set src.tomorrow_raw = nordpool_tomorrow_response.get(selected_area_tmr, []) | default([], true) %}
+          {% endif %}
+        {% else %}
+          {% set sensor_id = config_energy_sensor | default('', true) | string | trim %}
+          {% if sensor_id != '' %}
+            {% if states(sensor_id) | is_number %}
+              {% set src.fallback_current_price = states(sensor_id) | float %}
+            {% endif %}
+            {% set custom_today_attr = config_attr_today | default('', true) | string | trim %}
+            {% set custom_tomorrow_attr = config_attr_tomorrow | default('', true) | string | trim %}
+            {% set today_attr_candidates = ([custom_today_attr] if custom_today_attr != '' else []) + ['raw_today', 'prices_today', 'today', 'forecasts', 'prices', 'data', 'rates'] %}
+            {% set tomorrow_attr_candidates = ([custom_tomorrow_attr] if custom_tomorrow_attr != '' else []) + ['raw_tomorrow', 'prices_tomorrow', 'tomorrow'] %}
+
+            {% for attr_name in today_attr_candidates %}
+              {% if src.today_raw | count == 0 %}
+                {% set candidate = state_attr(sensor_id, attr_name) %}
+                {% if candidate is iterable and candidate is not string and candidate is not mapping and candidate | count > 0 %}
+                  {% set src.today_raw = candidate %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+
+            {% for attr_name in tomorrow_attr_candidates %}
+              {% if src.tomorrow_raw | count == 0 %}
+                {% set candidate = state_attr(sensor_id, attr_name) %}
+                {% if candidate is iterable and candidate is not string and candidate is not mapping and candidate | count > 0 %}
+                  {% set src.tomorrow_raw = candidate %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+
+            {% set src.today_min_attr = state_attr(sensor_id, 'today_min') if state_attr(sensor_id, 'today_min') is not none else state_attr(sensor_id, 'min') %}
+            {% set src.today_max_attr = state_attr(sensor_id, 'today_max') if state_attr(sensor_id, 'today_max') is not none else state_attr(sensor_id, 'max') %}
+            {% set src.tomorrow_min_attr = state_attr(sensor_id, 'tomorrow_min') %}
+            {% set src.tomorrow_max_attr = state_attr(sensor_id, 'tomorrow_max') %}
+          {% endif %}
+        {% endif %}
+
+        {# Normalize today and tomorrow price entries into {price, start, end} dicts #}
+        {% set parsed = namespace(today=[], tomorrow=[], all_timestamped=[], today_has_ts=false, tomorrow_has_ts=false) %}
+        {% for day_tag, raw_list in [('today', src.today_raw), ('tomorrow', src.tomorrow_raw)] %}
+          {% for item in raw_list %}
+            {% set item_ns = namespace(price=none, start_dt=none, end_dt=none) %}
+            {% if item is mapping %}
+              {% for pk in price_keys %}
+                {% if item_ns.price is none and pk in item and item[pk] is not none and item[pk] | is_number %}
+                  {% set item_ns.price = (item[pk] | float) / src.price_divisor %}
+                {% endif %}
+              {% endfor %}
+              {% for tk in time_keys %}
+                {% if item_ns.start_dt is none and tk in item and item[tk] is not none %}
+                  {% set raw_dt = as_datetime(item[tk]) if item[tk] is string else item[tk] %}
+                  {% if raw_dt is not none %}
+                    {% set item_ns.start_dt = as_local(raw_dt) %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+              {% for ek in end_keys %}
+                {% if item_ns.end_dt is none and ek in item and item[ek] is not none %}
+                  {% set raw_end = as_datetime(item[ek]) if item[ek] is string else item[ek] %}
+                  {% if raw_end is not none %}
+                    {% set item_ns.end_dt = as_local(raw_end) %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% elif item is not none and item | is_number %}
+              {% set item_ns.price = (item | float) / src.price_divisor %}
+            {% endif %}
+
+            {% if item_ns.price is not none %}
+              {% set entry = {'price': item_ns.price, 'start': item_ns.start_dt, 'end': item_ns.end_dt} %}
+              {% if day_tag == 'today' %}
+                {% set parsed.today = parsed.today + [entry] %}
+                {% if item_ns.start_dt is not none %}
+                  {% set parsed.today_has_ts = true %}
+                  {% set parsed.all_timestamped = parsed.all_timestamped + [entry] %}
+                {% endif %}
+              {% else %}
+                {% set parsed.tomorrow = parsed.tomorrow + [entry] %}
+                {% if item_ns.start_dt is not none %}
+                  {% set parsed.tomorrow_has_ts = true %}
+                  {% set parsed.all_timestamped = parsed.all_timestamped + [entry] %}
+                {% endif %}
+              {% endif %}
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+
+        {# Derive daily min/max statistics from attributes or directly from parsed day entries #}
+        {% set stats = namespace(today_min=none, today_max=none, today_min_dt=none, today_max_dt=none, tomorrow_min=none, tomorrow_max=none, tomorrow_min_dt=none, tomorrow_max_dt=none) %}
+
+        {% if src.today_min_attr is mapping and src.today_min_attr.price is defined and src.today_min_attr.price | is_number %}
+          {% set stats.today_min = src.today_min_attr.price | float %}
+          {% if src.today_min_attr.hour is defined and src.today_min_attr.hour is not none %}
+            {% set stats.today_min_dt = as_local(as_datetime(src.today_min_attr.hour) if src.today_min_attr.hour is string else src.today_min_attr.hour) %}
+          {% endif %}
+        {% elif src.today_min_attr is not none and src.today_min_attr | is_number %}
+          {% set stats.today_min = src.today_min_attr | float %}
+        {% endif %}
+
+        {% if src.today_max_attr is mapping and src.today_max_attr.price is defined and src.today_max_attr.price | is_number %}
+          {% set stats.today_max = src.today_max_attr.price | float %}
+          {% if src.today_max_attr.hour is defined and src.today_max_attr.hour is not none %}
+            {% set stats.today_max_dt = as_local(as_datetime(src.today_max_attr.hour) if src.today_max_attr.hour is string else src.today_max_attr.hour) %}
+          {% endif %}
+        {% elif src.today_max_attr is not none and src.today_max_attr | is_number %}
+          {% set stats.today_max = src.today_max_attr | float %}
+        {% endif %}
+
+        {% if src.tomorrow_min_attr is mapping and src.tomorrow_min_attr.price is defined and src.tomorrow_min_attr.price | is_number %}
+          {% set stats.tomorrow_min = src.tomorrow_min_attr.price | float %}
+          {% if src.tomorrow_min_attr.hour is defined and src.tomorrow_min_attr.hour is not none %}
+            {% set stats.tomorrow_min_dt = as_local(as_datetime(src.tomorrow_min_attr.hour) if src.tomorrow_min_attr.hour is string else src.tomorrow_min_attr.hour) %}
+          {% endif %}
+        {% elif src.tomorrow_min_attr is not none and src.tomorrow_min_attr | is_number %}
+          {% set stats.tomorrow_min = src.tomorrow_min_attr | float %}
+        {% endif %}
+
+        {% if src.tomorrow_max_attr is mapping and src.tomorrow_max_attr.price is defined and src.tomorrow_max_attr.price | is_number %}
+          {% set stats.tomorrow_max = src.tomorrow_max_attr.price | float %}
+          {% if src.tomorrow_max_attr.hour is defined and src.tomorrow_max_attr.hour is not none %}
+            {% set stats.tomorrow_max_dt = as_local(as_datetime(src.tomorrow_max_attr.hour) if src.tomorrow_max_attr.hour is string else src.tomorrow_max_attr.hour) %}
+          {% endif %}
+        {% elif src.tomorrow_max_attr is not none and src.tomorrow_max_attr | is_number %}
+          {% set stats.tomorrow_max = src.tomorrow_max_attr | float %}
+        {% endif %}
+
+        {# Auto-compute today min/max from parsed entries when missing #}
+        {% if stats.today_min is none or stats.today_max is none %}
+          {% set today_calc = namespace(min_p=none, max_p=none, min_dt=none, max_dt=none) %}
+          {% set today_pool = parsed.today %}
+          {% if parsed.today_has_ts %}
+            {% set filtered_today = namespace(items=[]) %}
+            {% for entry in parsed.all_timestamped %}
+              {% if entry.start.date() == current_time.date() %}
+                {% set filtered_today.items = filtered_today.items + [entry] %}
+              {% endif %}
+            {% endfor %}
+            {% if filtered_today.items | count > 0 %}
+              {% set today_pool = filtered_today.items %}
+            {% endif %}
+          {% endif %}
+          {% for entry in today_pool %}
+            {% if today_calc.min_p is none or entry.price < today_calc.min_p %}
+              {% set today_calc.min_p = entry.price %}
+              {% set today_calc.min_dt = entry.start %}
+            {% endif %}
+            {% if today_calc.max_p is none or entry.price > today_calc.max_p %}
+              {% set today_calc.max_p = entry.price %}
+              {% set today_calc.max_dt = entry.start %}
+            {% endif %}
+          {% endfor %}
+          {% if stats.today_min is none %}
+            {% set stats.today_min = today_calc.min_p %}
+            {% set stats.today_min_dt = today_calc.min_dt %}
+          {% endif %}
+          {% if stats.today_max is none %}
+            {% set stats.today_max = today_calc.max_p %}
+            {% set stats.today_max_dt = today_calc.max_dt %}
+          {% endif %}
+        {% endif %}
+
+        {# Auto-compute tomorrow min/max from parsed entries when missing #}
+        {% if stats.tomorrow_min is none or stats.tomorrow_max is none %}
+          {% set tmr_date = (current_time + timedelta(days=1)).date() %}
+          {% set tmr_calc = namespace(min_p=none, max_p=none, min_dt=none, max_dt=none) %}
+          {% set tmr_pool = parsed.tomorrow %}
+          {% if parsed.all_timestamped | count > 0 %}
+            {% set filtered_tmr = namespace(items=[]) %}
+            {% for entry in parsed.all_timestamped %}
+              {% if entry.start.date() == tmr_date %}
+                {% set filtered_tmr.items = filtered_tmr.items + [entry] %}
+              {% endif %}
+            {% endfor %}
+            {% if filtered_tmr.items | count > 0 %}
+              {% set tmr_pool = filtered_tmr.items %}
+            {% endif %}
+          {% endif %}
+          {% for entry in tmr_pool %}
+            {% if tmr_calc.min_p is none or entry.price < tmr_calc.min_p %}
+              {% set tmr_calc.min_p = entry.price %}
+              {% set tmr_calc.min_dt = entry.start %}
+            {% endif %}
+            {% if tmr_calc.max_p is none or entry.price > tmr_calc.max_p %}
+              {% set tmr_calc.max_p = entry.price %}
+              {% set tmr_calc.max_dt = entry.start %}
+            {% endif %}
+          {% endfor %}
+          {% if stats.tomorrow_min is none %}
+            {% set stats.tomorrow_min = tmr_calc.min_p if tmr_calc.min_p is not none else stats.today_min %}
+            {% set stats.tomorrow_min_dt = tmr_calc.min_dt %}
+          {% endif %}
+          {% if stats.tomorrow_max is none %}
+            {% set stats.tomorrow_max = tmr_calc.max_p if tmr_calc.max_p is not none else stats.today_max %}
+            {% set stats.tomorrow_max_dt = tmr_calc.max_dt %}
+          {% endif %}
+        {% endif %}
 
         {% set low_ratio_threshold = config_threshold_low_ratio | float(0.33) %}
         {% set high_ratio_threshold = config_threshold_high_ratio | float(0.66) %}
 
         {% set button_configuration = namespace(data={}, lowest_found=false, highest_found=false) %}
         {% for offset in range(4) %}
-          {% set target_time = current_time + timedelta(hours=offset) %}
+          {% set target_time = current_time + (timedelta(minutes=15 * offset) if is_quarter_hourly_mode else timedelta(hours=offset)) %}
           {% set target_hour = target_time.hour %}
-          {% set is_today = target_time.day == current_time.day %}
+          {% set target_quarter = target_time.minute // 15 %}
+          {% set is_today = target_time.date() == current_time.date() %}
 
-          {% set active_price_list = today_price_list if is_today else tomorrow_price_list %}
-          {% set active_minimum_raw = today_minimum_raw if is_today else tomorrow_minimum_raw %}
-          {% set active_maximum_raw = today_maximum_raw if is_today else tomorrow_maximum_raw %}
-          {% set active_day_minimum = today_minimum_price if is_today else tomorrow_minimum_price %}
-          {% set active_day_maximum = today_maximum_price if is_today else tomorrow_maximum_price %}
+          {% set active_list = parsed.today if is_today else parsed.tomorrow %}
+          {% set active_has_ts = parsed.today_has_ts if is_today else parsed.tomorrow_has_ts %}
+          {% set active_day_minimum = (stats.today_min if is_today else stats.tomorrow_min) | float(0.0) %}
+          {% set active_day_maximum = (stats.today_max if is_today else stats.tomorrow_max) | float(active_day_minimum) %}
+          {% set minimum_datetime = stats.today_min_dt if is_today else stats.tomorrow_min_dt %}
+          {% set maximum_datetime = stats.today_max_dt if is_today else stats.tomorrow_max_dt %}
           {% set price_span = active_day_maximum - active_day_minimum %}
 
-          {% set minimum_datetime = (as_local(as_datetime(active_minimum_raw.hour)) if active_minimum_raw.hour is string else as_local(active_minimum_raw.hour)) if (active_minimum_raw is mapping and active_minimum_raw.hour is defined) else none %}
-          {% set maximum_datetime = (as_local(as_datetime(active_maximum_raw.hour)) if active_maximum_raw.hour is string else as_local(active_maximum_raw.hour)) if (active_maximum_raw is mapping and active_maximum_raw.hour is defined) else none %}
-
-          {% set price_index = (target_hour * 4 + (target_time.minute // 15)) if (active_price_list is iterable and active_price_list | count >= 92) else target_hour %}
-          {% set price_item = active_price_list[price_index] if (active_price_list is iterable and active_price_list | count > price_index) else none %}
-          {% if price_item is mapping and price_item.price is defined %}
-            {% set hourly_price = price_item.price | float %}
-          {% elif price_item is not none and price_item != '' %}
-            {% set hourly_price = price_item | float %}
-          {% else %}
-            {% set hourly_price = none %}
+          {% set lookup = namespace(price=none) %}
+          {# Strategy 1: Timestamp-aware match across combined timestamped entries (handles 15m, 30m, 60m, rolling forecasts, and DST) #}
+          {% if parsed.all_timestamped | count > 0 %}
+            {% for entry in parsed.all_timestamped %}
+              {% if lookup.price is none %}
+                {% if entry.end is not none and entry.start <= target_time < entry.end %}
+                  {% set lookup.price = entry.price %}
+                {% elif entry.end is none and entry.start.date() == target_time.date() and entry.start.hour == target_hour %}
+                  {% if is_quarter_hourly_mode or (active_list | count >= 92) %}
+                    {% if (entry.start.minute // 15) == target_quarter %}
+                      {% set lookup.price = entry.price %}
+                    {% endif %}
+                  {% else %}
+                    {% set lookup.price = entry.price %}
+                  {% endif %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
           {% endif %}
 
-          {% if hourly_price is not none %}
-            {% if minimum_datetime is not none %}
-              {% set is_day_lowest_hour = (target_time.hour == minimum_datetime.hour and target_time.day == minimum_datetime.day) %}
+          {# Strategy 2: Positional fallback for plain numeric arrays without timestamps #}
+          {% if lookup.price is none and not active_has_ts and active_list | count > 0 %}
+            {% set list_len = active_list | count %}
+            {% if list_len >= 92 %}
+              {% set price_index = target_hour * 4 + target_quarter %}
+            {% elif list_len >= 44 and list_len <= 52 %}
+              {% set price_index = target_hour * 2 + (target_time.minute // 30) %}
             {% else %}
-              {% set is_day_lowest_hour = (hourly_price <= (active_day_minimum + 0.001)) and not button_configuration.lowest_found %}
+              {% set price_index = target_hour %}
             {% endif %}
-            {% if is_day_lowest_hour %}
+            {% if price_index < list_len %}
+              {% set lookup.price = active_list[price_index].price %}
+            {% endif %}
+          {% endif %}
+
+          {# Strategy 3: Sensor state fallback for current slot (button 1) if sensor exposes no forecast array #}
+          {% if lookup.price is none and offset == 0 and src.fallback_current_price is not none %}
+            {% set lookup.price = src.fallback_current_price %}
+          {% endif %}
+
+          {% set slot_price = lookup.price %}
+          {% if slot_price is not none %}
+            {% if minimum_datetime is not none %}
+              {% if is_quarter_hourly_mode %}
+                {% set is_day_lowest_slot = (target_time.date() == minimum_datetime.date() and target_time.hour == minimum_datetime.hour and target_quarter == (minimum_datetime.minute // 15)) %}
+              {% else %}
+                {% set is_day_lowest_slot = (target_time.date() == minimum_datetime.date() and target_time.hour == minimum_datetime.hour) %}
+              {% endif %}
+            {% else %}
+              {% set is_day_lowest_slot = (slot_price <= (active_day_minimum + 0.0005)) and not button_configuration.lowest_found %}
+            {% endif %}
+            {% if is_day_lowest_slot %}
               {% set button_configuration.lowest_found = true %}
             {% endif %}
 
             {% if maximum_datetime is not none %}
-              {% set is_day_highest_hour = (target_time.hour == maximum_datetime.hour and target_time.day == maximum_datetime.day) %}
+              {% if is_quarter_hourly_mode %}
+                {% set is_day_highest_slot = (target_time.date() == maximum_datetime.date() and target_time.hour == maximum_datetime.hour and target_quarter == (maximum_datetime.minute // 15)) %}
+              {% else %}
+                {% set is_day_highest_slot = (target_time.date() == maximum_datetime.date() and target_time.hour == maximum_datetime.hour) %}
+              {% endif %}
             {% else %}
-              {% set is_day_highest_hour = (hourly_price >= (active_day_maximum - 0.001)) and not button_configuration.highest_found %}
+              {% set is_day_highest_slot = (slot_price >= (active_day_maximum - 0.0005)) and not button_configuration.highest_found %}
             {% endif %}
-            {% if is_day_highest_hour %}
+            {% if is_day_highest_slot %}
               {% set button_configuration.highest_found = true %}
             {% endif %}
 
             {% set is_extreme_day = absolute_high_price is not none and active_day_minimum >= absolute_high_price and active_day_maximum >= absolute_high_price %}
 
-            {% if is_extreme_day and is_day_highest_hour %}
+            {% if is_extreme_day and is_day_highest_slot %}
               {% set resolved_button_color = resolved_color_extreme %}
-            {% elif absolute_low_price is not none and hourly_price <= absolute_low_price %}
+            {% elif absolute_low_price is not none and slot_price <= absolute_low_price %}
               {% set resolved_button_color = resolved_color_low %}
-            {% elif absolute_high_price is not none and hourly_price >= absolute_high_price %}
+            {% elif absolute_high_price is not none and slot_price >= absolute_high_price %}
               {% set resolved_button_color = resolved_color_high %}
             {% else %}
-              {% set relative_ratio = (hourly_price - active_day_minimum) / price_span if price_span > 0 else 0.0 %}
+              {% set relative_ratio = (slot_price - active_day_minimum) / price_span if price_span > 0 else 0.0 %}
               {% if relative_ratio <= low_ratio_threshold %}
                 {% set classified_tier = 'low' %}
               {% elif relative_ratio <= high_ratio_threshold %}
@@ -708,7 +1085,7 @@ actions:
               {% else %}
                 {% set classified_tier = 'high' %}
               {% endif %}
-              {% if absolute_medium_price is not none and hourly_price >= absolute_medium_price and classified_tier == 'low' %}
+              {% if absolute_medium_price is not none and slot_price >= absolute_medium_price and classified_tier == 'low' %}
                 {% set classified_tier = 'medium' %}
               {% endif %}
               {% if classified_tier == 'low' %}
@@ -720,7 +1097,7 @@ actions:
               {% endif %}
             {% endif %}
 
-            {% set should_blink = (is_day_lowest_hour and config_blink_lowest_price) or (is_day_highest_hour and config_blink_highest_price) %}
+            {% set should_blink = (is_day_lowest_slot and config_blink_lowest_price) or (is_day_highest_slot and config_blink_highest_price) %}
             {% if should_blink %}
               {% set button_setting = {'color': resolved_button_color, 'blink': true} %}
             {% else %}
@@ -734,6 +1111,7 @@ actions:
           {% set button_configuration.data = dict(button_configuration.data, **{button_key: button_setting}) %}
         {% endfor %}
         {{ button_configuration.data }}
+
   #--- Diagnostic logging ---#
   - alias: "Log: Configure debug logging level"
     action: logger.set_level
@@ -763,7 +1141,7 @@ actions:
         - "4"
       brightness: "{{ config_overlay_brightness }}"
       leds: "{{ combined_button_configuration }}"
-      failsafe_timeout: "{{ (config_dismiss_timeout | int(20) + 30) if config_dismiss_timeout_enable else 300 }}"
+      failsafe_timeout: "{{ (config_dismiss_timeout | int(30) + 30) if config_dismiss_timeout_enable else 0 }}"
       fire_event: false
 
   #--- Phase 3: Wait for Inactivity Timeout or Manual Button Dismissal ---#

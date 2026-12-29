@@ -1,0 +1,54 @@
+{
+  "entity": {
+    "sensor": {
+      "active_overlays": {
+        "default": "mdi:layers-outline"
+      }
+    },
+    "binary_sensor": {
+      "overlay_active": {
+        "default": "mdi:layers-triple-outline",
+        "state": {
+          "on": "mdi:layers-triple"
+        }
+      }
+    },
+    "button": {
+      "sync_leds": {
+        "default": "mdi:led-strip-variant"
+      }
+    }
+  },
+  "services": {
+    "set_led": {
+      "service": "mdi:led-on"
+    },
+    "activate_overlay": {
+      "service": "mdi:layers-plus"
+    },
+    "update_overlay": {
+      "service": "mdi:layers-edit"
+    },
+    "deactivate_overlay": {
+      "service": "mdi:layers-minus"
+    },
+    "clear_overlays": {
+      "service": "mdi:layers-off"
+    },
+    "begin_status_batch": {
+      "service": "mdi:playlist-plus"
+    },
+    "claim_status_buttons": {
+      "service": "mdi:playlist-edit"
+    },
+    "commit_status_batch": {
+      "service": "mdi:playlist-check"
+    },
+    "configure_device": {
+      "service": "mdi:cog-outline"
+    },
+    "set_global_rgb_level": {
+      "service": "mdi:brightness-6"
+    }
+  }
+}

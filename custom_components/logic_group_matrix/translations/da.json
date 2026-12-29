@@ -87,26 +87,31 @@
     "integration_not_loaded": {
       "message": "Logic Group Matrix er ikke konfigureret eller indlæst."
     },
+    "zwave_js_not_ready": {
+      "message": "Z-Wave JS er endnu ikke indlæst."
+    },
     "missing_device_id": {
       "message": "Mindst ét Matrix Z-Wave enheds-ID skal angives."
+    },
+    "multiple_devices_not_supported": {
+      "message": "Denne handling gælder kun én Logic Group Matrix-kontakt; angiv præcis ét enheds-ID."
     },
     "invalid_batch_id": {
       "message": "Status-LED-batch '{batch_id}' findes ikke eller er udløbet."
     },
     "unsupported_device": {
       "message": "Enheden '{device_id}' er ikke en understøttet Logic Group Matrix-kontakt (ZRB5120 eller ZDB5100)."
+    },
+    "zwave_transmission_failed": {
+      "message": "Kunne ikke sende Z-Wave-kommando til Matrix-enheden '{device_id}': {error}"
     }
   },
   "services": {
     "set_led": {
       "name": "Sæt LED",
-      "description": "Styr RGB LED-farver, statusregistre, hardware-blink og lysstyrke på Logic Group Matrix-vægkontakter via CC 51.",
+      "description": "Styr RGB LED-farver, statusregistre, hardware-blink og lysstyrke på én eller flere Logic Group Matrix-vægkontakter via CC 51.",
       "fields": {
         "device_id": {
-          "name": "Matrix-enhed",
-          "description": "Enkelt Logic Group Matrix Z-Wave-enhed."
-        },
-        "device_ids": {
           "name": "Matrix-enheder",
           "description": "Én eller flere Logic Group Matrix Z-Wave-enheder."
         },
@@ -117,6 +122,10 @@
         "buttons": {
           "name": "Knapper",
           "description": "Knapper (1 til 4) der skal opdateres, når LED-konfiguration pr. knap ikke benyttes."
+        },
+        "color": {
+          "name": "Farve",
+          "description": "Fleksibel farveværdi til YAML eller skabeloner: farvenavn, [rød, grøn, blå]-liste eller false for at slukke. Har forrang over color_preset og rgb_color."
         },
         "color_preset": {
           "name": "Forudindstillet farve",
@@ -132,7 +141,7 @@
         },
         "mode": {
           "name": "LED-tilstand",
-          "description": "Målregister for CC 51-hardwarestyring."
+          "description": "Målregister for CC 51-hardwarestyring. Permanente statustilstande (status_both, status_on, status_off) sætter også Bit 4 så LED'en opdateres synligt med det samme."
         },
         "blink": {
           "name": "Hardware-blink",
@@ -158,7 +167,7 @@
       "fields": {
         "device_id": {
           "name": "Matrix-enhed",
-          "description": "Mål-enhed for Logic Group Matrix Z-Wave-kontakt."
+          "description": "Enkelt Logic Group Matrix Z-Wave mål-enhed."
         },
         "overlay_type": {
           "name": "Overlay-type",
@@ -204,7 +213,7 @@
       "fields": {
         "device_id": {
           "name": "Matrix-enhed",
-          "description": "Mål-enhed for Logic Group Matrix Z-Wave-kontakt."
+          "description": "Enkelt Logic Group Matrix Z-Wave mål-enhed."
         },
         "overlay_type": {
           "name": "Overlay-type",
@@ -242,11 +251,11 @@
     },
     "deactivate_overlay": {
       "name": "Deaktivér overlay",
-      "description": "Frigiv en aktiv overlay-lås og gendan straks cachede permanente status-LED'er på de berørte knapper.",
+      "description": "Frigiv aktive overlay-låse på én eller flere Matrix-kontakter og gendan straks cachede permanente status-LED'er på de berørte knapper.",
       "fields": {
         "device_id": {
-          "name": "Matrix-enhed",
-          "description": "Mål-enhed for Logic Group Matrix Z-Wave-kontakt."
+          "name": "Matrix-enheder",
+          "description": "Én eller flere Logic Group Matrix Z-Wave mål-enheder."
         },
         "restore_status_leds": {
           "name": "Gendan status-LED'er",
@@ -331,10 +340,6 @@
           "description": "Identifikator returneret fra begin_status_batch."
         },
         "device_id": {
-          "name": "Matrix-enhed",
-          "description": "Enkelt Logic Group Matrix mål-enhed."
-        },
-        "device_ids": {
           "name": "Matrix-enheder",
           "description": "Én eller flere Logic Group Matrix mål-enheder."
         },
@@ -349,10 +354,6 @@
       "description": "Anvend modelsikre Z-Wave konfigurationsparametre for Matrix ZRB5120 (Param 1-4) eller ZDB5100 (kun Param 1) samt Central Scene og udvidet LED-styring.",
       "fields": {
         "device_id": {
-          "name": "Matrix-enhed",
-          "description": "Enkelt Logic Group Matrix mål-enhed."
-        },
-        "device_ids": {
           "name": "Matrix-enheder",
           "description": "Én eller flere Logic Group Matrix mål-enheder."
         },
@@ -391,10 +392,6 @@
       "description": "Sæt Parameter 14 (fælles rød, grøn og blå master-lysstyrke på tværs af alle 4 knapper) i én samlet Z-Wave-pakke pr. kontakt.",
       "fields": {
         "device_id": {
-          "name": "Matrix-enhed",
-          "description": "Enkelt Logic Group Matrix mål-enhed."
-        },
-        "device_ids": {
           "name": "Matrix-enheder",
           "description": "Én eller flere Logic Group Matrix mål-enheder."
         },

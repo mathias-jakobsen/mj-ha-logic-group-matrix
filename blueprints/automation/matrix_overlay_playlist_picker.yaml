@@ -45,13 +45,11 @@ blueprint:
 
     ### Example: Dispatching overlay activation
     ```yaml
-    action: homeassistant.fire_event
-    data:
-      event_type: logic_group_matrix_overlay
-      event_data:
-        action: activate
-        overlay_type: playlist_picker
-        device_id: "<your_matrix_device_id>"
+    event: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: playlist_picker
+      device_id: "<your_matrix_device_id>"
     ```
     </details>
   domain: automation
@@ -76,8 +74,9 @@ blueprint:
           selector:
             device:
               multiple: true
-              integration: zwave_js
-              manufacturer: Logic Group
+              filter:
+                - integration: zwave_js
+                  manufacturer: Logic Group
 
     #--- Section: Overlays --------------#
     section_overlays:
@@ -86,7 +85,6 @@ blueprint:
       description: Overlay registration and LED brightness controls.
       collapsed: true
       input:
-
         input_overlay_brightness:
           name: Overlay LED brightness (%)
           description: LED brightness percentage for all buttons while the playlist picker is active.
@@ -152,13 +150,13 @@ blueprint:
             select:
               mode: dropdown
               options:
-                - label: "Button hold (Press and hold 0.5s)"
+                - label: "Button hold (press and hold 0.5s)"
                   value: hold
                 - label: "Double click"
                   value: double_press
                 - label: "Both button hold and double click"
                   value: both
-                - label: "Disabled (Timeout only)"
+                - label: "Disabled (timeout only)"
                   value: disabled
 
         input_dismiss_buttons:
@@ -194,7 +192,8 @@ blueprint:
           description: Media player entity to play music on and monitor for stop events.
           selector:
             entity:
-              domain: media_player
+              filter:
+                - domain: media_player
         input_default_volume:
           name: Default startup volume (%)
           description: Default volume percentage applied when starting media.
@@ -219,7 +218,7 @@ blueprint:
           selector:
             boolean: {}
         input_active_playlist_helper:
-          name: Active playlist helper (Optional)
+          name: Active playlist helper (optional)
           description: Optional input_text helper to store the active playlist name for status LED templates.
           default: ""
           selector:
@@ -229,7 +228,7 @@ blueprint:
 
     #--- Section: Playlist 1 (Button 1 - Top left) --------------#
     section_playlist_1:
-      name: Playlist 1 (Button 1 - Top left)
+      name: Playlist 1 (button 1 - top left)
       icon: mdi:numeric-1-box-outline
       description: Configuration for button 1 (top left).
       collapsed: true
@@ -319,7 +318,7 @@ blueprint:
 
     #--- Section: Playlist 2 (Button 2 - Top right) --------------#
     section_playlist_2:
-      name: Playlist 2 (Button 2 - Top right)
+      name: Playlist 2 (button 2 - top right)
       icon: mdi:numeric-2-box-outline
       description: Configuration for button 2 (top right).
       collapsed: true
@@ -409,7 +408,7 @@ blueprint:
 
     #--- Section: Playlist 3 (Button 3 - Bottom left) --------------#
     section_playlist_3:
-      name: Playlist 3 (Button 3 - Bottom left)
+      name: Playlist 3 (button 3 - bottom left)
       icon: mdi:numeric-3-box-outline
       description: Configuration for button 3 (bottom left).
       collapsed: true
@@ -499,7 +498,7 @@ blueprint:
 
     #--- Section: Playlist 4 (Button 4 - Bottom right) --------------#
     section_playlist_4:
-      name: Playlist 4 (Button 4 - Bottom right)
+      name: Playlist 4 (button 4 - bottom right)
       icon: mdi:numeric-4-box-outline
       description: Configuration for button 4 (bottom right).
       collapsed: true
@@ -637,7 +636,6 @@ trigger_variables:
   config_dismiss_manual_enable:      !input input_dismiss_manual_enable
   config_dismiss_gestures:           !input input_dismiss_gestures
   config_dismiss_buttons:            !input input_dismiss_buttons
-  config_inactivity_timeout_minutes: !input input_inactivity_timeout_minutes
   config_target_media_player:        !input input_target_media_player
   config_default_volume:             !input input_default_volume
   config_preserve_active_volume:     !input input_preserve_active_volume
@@ -646,33 +644,28 @@ trigger_variables:
   config_playlist_1_enable:          !input input_playlist_1_enable
   config_playlist_1_name:            !input input_playlist_1_name
   config_playlist_1_color:           !input input_playlist_1_color
-  config_playlist_1_media:           !input input_playlist_1_media
   config_playlist_1_shuffle:         !input input_playlist_1_shuffle
   config_playlist_1_repeat:          !input input_playlist_1_repeat
   config_playlist_1_volume:          !input input_playlist_1_volume
   config_playlist_2_enable:          !input input_playlist_2_enable
   config_playlist_2_name:            !input input_playlist_2_name
   config_playlist_2_color:           !input input_playlist_2_color
-  config_playlist_2_media:           !input input_playlist_2_media
   config_playlist_2_shuffle:         !input input_playlist_2_shuffle
   config_playlist_2_repeat:          !input input_playlist_2_repeat
   config_playlist_2_volume:          !input input_playlist_2_volume
   config_playlist_3_enable:          !input input_playlist_3_enable
   config_playlist_3_name:            !input input_playlist_3_name
   config_playlist_3_color:           !input input_playlist_3_color
-  config_playlist_3_media:           !input input_playlist_3_media
   config_playlist_3_shuffle:         !input input_playlist_3_shuffle
   config_playlist_3_repeat:          !input input_playlist_3_repeat
   config_playlist_3_volume:          !input input_playlist_3_volume
   config_playlist_4_enable:          !input input_playlist_4_enable
   config_playlist_4_name:            !input input_playlist_4_name
   config_playlist_4_color:           !input input_playlist_4_color
-  config_playlist_4_media:           !input input_playlist_4_media
   config_playlist_4_shuffle:         !input input_playlist_4_shuffle
   config_playlist_4_repeat:          !input input_playlist_4_repeat
   config_playlist_4_volume:          !input input_playlist_4_volume
   config_overlay_type:               !input input_overlay_type
-  config_debug_enable:               !input input_debug_enable
 
 #-----------------------------------------------------------#
 #      Triggers
@@ -703,6 +696,8 @@ triggers:
 variables:
   is_system_lifecycle_trigger: >-
     {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  overlays_sensor_entity_id: >-
+    {{ integration_entities('logic_group_matrix') | select('match', '^sensor\\.') | list | first | default('sensor.logic_group_matrix_active_overlays', true) }}
   debug_logger: "logic_group_matrix_overlay_playlist_picker.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
   target_device_id: >-
     {% if trigger is defined and trigger is not none and trigger.platform == 'event' and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
@@ -742,7 +737,7 @@ conditions:
             value_template: >-
               {% set configured_devices = config_zwave_devices | default([], true) %}
               {% set is_device_matching = target_device_id != '' and (configured_devices | count == 0 or target_device_id in configured_devices or device_id(target_device_id) in configured_devices) %}
-              {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+              {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
               {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
               {{ is_device_matching and target_device_id not in active_overlays }}
 
@@ -768,18 +763,37 @@ actions:
             condition: template
             value_template: "{{ is_system_lifecycle_trigger }}"
         then:
-          - alias: "Repeat: Deactivate overlay if active (0-packet no-op when inactive)"
-            repeat:
-              for_each: >-
-                {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
-              sequence:
-                - alias: "Overlay: Deactivate overlay if active"
-                  action: logic_group_matrix.deactivate_overlay
-                  continue_on_error: true
-                  data:
-                    device_id: "{{ repeat.item }}"
-                    restore_status_leds: true
-                    fire_event: false
+          - alias: "Variables: Resolve controllers to deactivate on lifecycle recovery"
+            variables:
+              cleanup_device_ids: >-
+                {% set configured = config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) %}
+                {% if configured | count > 0 %}
+                  {{ configured }}
+                {% else %}
+                  {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
+                  {% set ns = namespace(ids=[]) %}
+                  {% if active_overlays is mapping %}
+                    {% for dev_id, session in active_overlays.items() %}
+                      {% if session is mapping and session.overlay_type | default('') == config_overlay_type %}
+                        {% set ns.ids = ns.ids + [dev_id] %}
+                      {% endif %}
+                    {% endfor %}
+                  {% endif %}
+                  {{ ns.ids }}
+                {% endif %}
+          - alias: "Overlay: Release any active overlay on target controllers"
+            if:
+              - alias: "Verify: At least one controller is queued for cleanup"
+                condition: template
+                value_template: "{{ cleanup_device_ids | count > 0 }}"
+            then:
+              - alias: "Overlay: Deactivate overlay if active"
+                action: logic_group_matrix.deactivate_overlay
+                continue_on_error: true
+                data:
+                  device_id: "{{ cleanup_device_ids }}"
+                  restore_status_leds: true
+                  fire_event: false
       - alias: "Helper: Reset active playlist helper to empty if player is not playing"
         if:
           - alias: "Verify: Active playlist helper is configured, non-empty, and player is not currently playing"

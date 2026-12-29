@@ -97,6 +97,36 @@ class TestLedEncoding(unittest.TestCase):
         self.assertEqual(commands[3].wire_signature, (0, 0, 128, 16))
         self.assertEqual(commands[4].wire_signature, (0, 0, 0, 16))
 
+    def test_rgb_and_button_edge_cases(self) -> None:
+        self.assertEqual(resolve_rgb_color("10, 20, 30", brightness=100), (10, 20, 30))
+        self.assertEqual(resolve_rgb_color("bad,20,30", brightness=100), (255, 255, 255))
+        self.assertEqual(resolve_rgb_color(["x", "y", "z"], brightness=100), (255, 255, 255))
+        self.assertEqual(resolve_rgb_color("red", brightness=0), (0, 0, 0))
+        self.assertEqual(normalize_button_endpoints(2), [2])
+        self.assertEqual(normalize_button_endpoints({"invalid": 1}), [1, 2, 3, 4])
+
+        # Per-button custom rgb_color and invalid endpoint keys ignored
+        commands = resolve_button_commands(
+            leds={
+                "bad": "red",
+                "9": "red",
+                "1": {"color": "custom", "rgb_color": [10, 20, 30]},
+            },
+            brightness=100,
+        )
+        self.assertEqual(list(commands.keys()), [1])
+        self.assertEqual(commands[1].wire_signature[:3], (10, 20, 30))
+
+        # Uniform color_preset, rgb_color, and default off/white fallback
+        preset_cmds = resolve_button_commands(buttons=["1"], color_preset="cyan")
+        self.assertEqual(preset_cmds[1].wire_signature[:3], (0, 255, 255))
+        rgb_cmds = resolve_button_commands(
+            buttons=["2"], color_preset="custom", rgb_color=[12, 34, 56]
+        )
+        self.assertEqual(rgb_cmds[2].wire_signature[:3], (12, 34, 56))
+        off_cmds = resolve_button_commands(buttons=["3"], mode=LED_MODE_OFF)
+        self.assertEqual(off_cmds[3].wire_signature[:3], (0, 0, 0))
+
 
 class TestMatrixProfiles(unittest.TestCase):
     """Test Logic Group Matrix ZRB5120 and ZDB5100 model profile matching and safety."""
@@ -123,6 +153,15 @@ class TestMatrixProfiles(unittest.TestCase):
             identifiers={(ZWAVE_JS_DOMAIN, "123-4")},
         )
         self.assertEqual(resolve_matrix_profile(valid), PROFILE_ZDB5100)
+
+        valid_via_model_id = FakeDeviceEntry(
+            id="dev_1b",
+            manufacturer="Logic Group A/S",
+            model="Matrix wall switch",
+            model_id="ZRB5120",
+            identifiers={(ZWAVE_JS_DOMAIN, "123-4b")},
+        )
+        self.assertEqual(resolve_matrix_profile(valid_via_model_id), PROFILE_ZRB5120)
 
         non_zwave = FakeDeviceEntry(
             id="dev_2",

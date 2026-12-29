@@ -45,7 +45,6 @@ class MatrixSyncLedsButton(MatrixDeviceEntity, ButtonEntity):
     """Diagnostic button to flush LED cache and force-resync status LEDs to hardware."""
 
     _attr_translation_key = "sync_leds"
-    _attr_icon = "mdi:led-strip-variant"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
@@ -60,8 +59,8 @@ class MatrixSyncLedsButton(MatrixDeviceEntity, ButtonEntity):
 
     @property
     def available(self) -> bool:
-        """Return True while the underlying Matrix device is present in the registry."""
-        return self._matrix_device_id in self._manager.devices
+        """Return True while the Matrix controller is discovered and reachable."""
+        return self._manager.is_device_available(self._matrix_device_id)
 
     async def async_press(self) -> None:
         """Invalidate hardware LED cache and push cached permanent status LEDs."""

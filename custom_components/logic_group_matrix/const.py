@@ -19,15 +19,12 @@ EVENT_OVERLAY = "logic_group_matrix_overlay"
 # Z-Wave JS constants
 ZWAVE_JS_DOMAIN = "zwave_js"
 MANUFACTURER_NAME = "Logic Group"
-MANUFACTURER_ID = 0x0234
-PRODUCT_TYPE_ID = 0x0003
 CC_SWITCH_COLOR = 51
 CC_CENTRAL_SCENE = 91
 CC_CONFIGURATION = 112
 
 # Button endpoints (identical across Matrix ZRB5120 and ZDB5100)
 VALID_BUTTON_ENDPOINTS: tuple[int, ...] = (1, 2, 3, 4)
-ALL_BUTTON_STRINGS: tuple[str, ...] = ("1", "2", "3", "4")
 
 # LED modes
 LED_MODE_OVERRIDE = "override"
@@ -117,7 +114,6 @@ SERVICE_SET_GLOBAL_RGB_LEVEL = "set_global_rgb_level"
 
 # Service field names
 ATTR_DEVICE_ID = "device_id"
-ATTR_DEVICE_IDS = "device_ids"
 ATTR_BUTTONS = "buttons"
 ATTR_ACTIVE_BUTTONS = "active_buttons"
 ATTR_MODE = "mode"

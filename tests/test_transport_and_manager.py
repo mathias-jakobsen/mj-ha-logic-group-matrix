@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import pathlib
 import sys
-import unittest
 from typing import Any
+import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -22,8 +22,8 @@ from ha_stubs import (
 install_ha_stubs()
 
 from custom_components.logic_group_matrix.const import (
+    CC_CENTRAL_SCENE,
     CC_CONFIGURATION,
-    CC_SWITCH_COLOR,
     EVENT_OVERLAY,
     LED_MODE_OVERRIDE,
     LED_MODE_STATUS_BOTH,
@@ -303,7 +303,7 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res["commands_sent"], 1)
             self.assertEqual(hass.services.calls[-1]["service_data"]["endpoint"], 2)
 
-            # 2) External zwave_js.invoke_cc_api CC 51 on button 1 invalidates button 1 cache.
+            # 2) External zwave_js.invoke_cc_api CC 51 (including string "51") invalidates button 1 cache.
             hass.bus.async_fire(
                 "call_service",
                 {
@@ -311,7 +311,7 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
                     "service": "invoke_cc_api",
                     "service_data": {
                         "device_id": "dev_a",
-                        "command_class": CC_SWITCH_COLOR,
+                        "command_class": "51",
                         "endpoint": 1,
                     },
                 },
@@ -322,20 +322,44 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res2["commands_sent"], 1)
             self.assertEqual(hass.services.calls[-1]["service_data"]["endpoint"], 1)
 
-            # 3) Physical press on standalone override endpoint invalidates cache.
+            # 3) Physical Central Scene press on standalone override endpoint invalidates cache,
+            # while non-Central-Scene value notifications are ignored.
             await manager.async_set_led(
                 ["dev_a"], leds={"3": "cyan"}, mode=LED_MODE_OVERRIDE
             )
             hass.bus.async_fire(
                 "zwave_js_value_notification",
-                {"device_id": "dev_a", "property_key": "003"},
+                {"device_id": "dev_a", "command_class": 32, "property_key": "003"},
+            )
+            ignored = await manager.async_set_led(
+                ["dev_a"], leds={"3": "cyan"}, mode=LED_MODE_OVERRIDE
+            )
+            self.assertEqual(ignored["commands_sent"], 0)
+
+            hass.bus.async_fire(
+                "zwave_js_value_notification",
+                {
+                    "device_id": "dev_a",
+                    "command_class": CC_CENTRAL_SCENE,
+                    "property_key": "003",
+                },
             )
             res3 = await manager.async_set_led(
                 ["dev_a"], leds={"3": "cyan"}, mode=LED_MODE_OVERRIDE
             )
             self.assertEqual(res3["commands_sent"], 1)
 
-            # 4) Z-Wave node recovery dead -> alive invalidates entire device cache.
+            # 4) Z-Wave node dead -> alive tracks availability and invalidates entire device cache.
+            hass.bus.async_fire(
+                "state_changed",
+                {
+                    "entity_id": "sensor.hallway_node_status",
+                    "old_state": _StubState("alive"),
+                    "new_state": _StubState("dead"),
+                },
+            )
+            self.assertFalse(manager.is_device_available("dev_a"))
+
             hass.bus.async_fire(
                 "state_changed",
                 {
@@ -344,6 +368,7 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
                     "new_state": _StubState("alive"),
                 },
             )
+            self.assertTrue(manager.is_device_available("dev_a"))
             res4 = await manager.async_set_led(
                 ["dev_a"], leds={"1": "red", "2": "red"}, mode=LED_MODE_STATUS_BOTH
             )
@@ -493,7 +518,7 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
         self.assertIs(claim_bool["color"], False)
 
         commit_data = SCHEMA_COMMIT_STATUS_BATCH(
-            {"batch_id": "batch-1", "device_ids": ["dev_1", "dev_2", "dev_3"]}
+            {"batch_id": "batch-1", "device_id": ["dev_1", "dev_2", "dev_3"]}
         )
         self.assertEqual(
             _resolve_device_ids(commit_data), ["dev_1", "dev_2", "dev_3"]
@@ -518,6 +543,71 @@ class TestTransportAndManager(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(_resolve_device_ids(set_led_data), ["dev_1", "dev_2"])
         self.assertEqual(set_led_data["buttons"], ["1,3"])
+
+    async def test_edge_cases_coalescing_empty_batches_and_device_light_invalidation(
+        self,
+    ) -> None:
+        hass = FakeHass()
+        self._register_switch(hass, "dev_a", "ZRB5120")
+        manager = MatrixManager(
+            hass,
+            transport_config=TransportConfig(overlay_pacing_ms=0, status_pacing_ms=0),
+        )
+        await manager.async_start()
+        try:
+            # Empty commands no-op
+            empty_led = await manager.async_set_led(["dev_a"], buttons="")
+            self.assertEqual(empty_led["commands_sent"], 0)
+
+            # Empty sync & empty clear_overlays & update_overlay when inactive
+            self.assertEqual(await manager.async_sync_device_leds("dev_a"), (0, 0, 0))
+            self.assertEqual((await manager.async_clear_overlays())["cleared_count"], 0)
+            inactive_upd = await manager.async_update_overlay("dev_a", leds={"1": "red"})
+            self.assertFalse(inactive_upd["is_active"])
+
+            # Empty/invalid commit_status_batch returns clean zero result
+            empty_commit = await manager.async_commit_status_batch("missing", ["dev_a"])
+            self.assertEqual(empty_commit["devices_updated"], 0)
+
+            # Status coalescing & cancel_pending_status (both full and per-endpoint)
+            from custom_components.logic_group_matrix.led import build_led_command
+
+            cmd_red = build_led_command(1, color="red", mode=LED_MODE_STATUS_BOTH)
+            cmd_blue = build_led_command(1, color="blue", mode=LED_MODE_STATUS_BOTH)
+            cmd_green = build_led_command(2, color="green", mode=LED_MODE_STATUS_BOTH)
+            await manager.transport.async_send_status("dev_a", {}, wait=False)
+            await manager.transport.async_send_status("dev_a", {1: cmd_red, 2: cmd_green}, wait=False)
+            await manager.transport.async_send_status("dev_a", {1: cmd_blue}, wait=False)
+            manager.transport.cancel_pending_status("dev_a")
+            self.assertGreaterEqual(manager.transport.stats.commands_coalesced, 1)
+
+            # External light.turn_on targeting device_id invalidates entire device cache.
+            await manager.async_set_led(["dev_a"], leds={"1": "red"})
+            hass.bus.async_fire(
+                "call_service",
+                {
+                    "domain": "light",
+                    "service": "turn_on",
+                    "service_data": {"device_id": "dev_a"},
+                },
+            )
+            res = await manager.async_set_led(["dev_a"], leds={"1": "red"})
+            self.assertEqual(res["commands_sent"], 1)
+
+            # Prune expired batches
+            expired_id = manager.begin_status_batch()
+            manager._status_batches[expired_id].created_monotonic -= 120.0
+            manager.begin_status_batch()
+            self.assertNotIn(expired_id, manager._status_batches)
+
+            # Fire event on activate_overlay
+            act = await manager.async_activate_overlay(
+                "dev_a", overlay_type="generic", fire_event=True
+            )
+            self.assertTrue(act["is_active"])
+            self.assertEqual(hass.bus.fired_events[-1][1]["action"], "activate")
+        finally:
+            await manager.async_shutdown()
 
 
 if __name__ == "__main__":

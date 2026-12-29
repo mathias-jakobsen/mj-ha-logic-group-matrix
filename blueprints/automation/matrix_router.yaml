@@ -67,8 +67,9 @@ blueprint:
           description: Select the Logic Group Matrix wall controller to control.
           selector:
             device:
-              integration: zwave_js
-              manufacturer: Logic Group
+              filter:
+                - integration: zwave_js
+                  manufacturer: Logic Group
 
     #--- Section: Conditions --------------#
     section_conditions:
@@ -314,7 +315,6 @@ trace:
 #      Trigger Variables
 #-----------------------------------------------------------#
 trigger_variables:
-  config_zwave_device:             !input input_zwave_device
   config_button_1_hold_loop:       !input input_button_1_hold_loop
   config_button_1_hold_loop_delay: !input input_button_1_hold_loop_delay
   config_button_2_hold_loop:       !input input_button_2_hold_loop
@@ -348,9 +348,11 @@ variables:
     {{ trigger.event.data.property_key | default(trigger.event.data.property_key_name, true) | default('', true) if trigger is defined and trigger is not none and trigger.event is defined and trigger.event.data is defined else '' }}
   property_key: >-
     {{ (trigger.event.data.property_key | default(trigger.event.data.property_key_name) | default(0)) | int(0) if trigger is defined and trigger is not none and trigger.event is defined and trigger.event.data is defined else 0 }}
+  overlays_sensor_entity_id: >-
+    {{ integration_entities('logic_group_matrix') | select('match', '^sensor\\.') | list | first | default('sensor.logic_group_matrix_active_overlays', true) }}
   is_overlay_active: >-
     {% if trigger_device_id != '' %}
-      {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+      {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
       {% if active_overlays is mapping and trigger_device_id in active_overlays %}
         {% set overlay_info = active_overlays.get(trigger_device_id, {}) %}
         {% set active_buttons = overlay_info.get('active_buttons', []) %}
@@ -459,7 +461,7 @@ actions:
                               condition: template
                               value_template: >-
                                 {% if trigger_device_id != '' %}
-                                  {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                                  {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
                                   {% if active_overlays is mapping and trigger_device_id in active_overlays %}
                                     {% set active_buttons = active_overlays.get(trigger_device_id, {}).get('active_buttons', []) %}
                                     {{ not (active_buttons | count == 0 or '1' in (active_buttons | map('string') | list)) }}
@@ -472,7 +474,7 @@ actions:
                           sequence:
                             - alias: "Wait: Await button 1 release, overlay activation, or repeat interval timeout"
                               wait_for_trigger:
-                                - alias: "Event: Button 1 released"
+                                - alias: "Event: Button released or pressed again (string or numeric Central Scene)"
                                   trigger: event
                                   event_type: zwave_js_value_notification
                                   event_data:
@@ -480,7 +482,15 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyReleased
-                                - alias: "Event: Button 1 single pressed"
+                                - alias: "Event: Button released (numeric 1)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 1
+                                - alias: "Event: Button single pressed"
                                   trigger: event
                                   event_type: zwave_js_value_notification
                                   event_data:
@@ -488,7 +498,15 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyPressed
-                                - alias: "Event: Button 1 double pressed"
+                                - alias: "Event: Button single pressed (numeric 0)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 0
+                                - alias: "Event: Button double pressed"
                                   trigger: event
                                   event_type: zwave_js_value_notification
                                   event_data:
@@ -496,6 +514,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyPressed2x
+                                - alias: "Event: Button double pressed (numeric 3)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 3
                                 - alias: "Event: Overlay activated on this device"
                                   trigger: event
                                   event_type: logic_group_matrix_overlay
@@ -582,7 +608,7 @@ actions:
                               condition: template
                               value_template: >-
                                 {% if trigger_device_id != '' %}
-                                  {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                                  {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
                                   {% if active_overlays is mapping and trigger_device_id in active_overlays %}
                                     {% set active_buttons = active_overlays.get(trigger_device_id, {}).get('active_buttons', []) %}
                                     {{ not (active_buttons | count == 0 or '2' in (active_buttons | map('string') | list)) }}
@@ -603,6 +629,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyReleased
+                                - alias: "Event: Button 2 released (numeric 1)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 1
                                 - alias: "Event: Button 2 single pressed"
                                   trigger: event
                                   event_type: zwave_js_value_notification
@@ -611,6 +645,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyPressed
+                                - alias: "Event: Button 2 single pressed (numeric 0)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 0
                                 - alias: "Event: Button 2 double pressed"
                                   trigger: event
                                   event_type: zwave_js_value_notification
@@ -619,6 +661,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyPressed2x
+                                - alias: "Event: Button 2 double pressed (numeric 3)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 3
                                 - alias: "Event: Overlay activated on this device"
                                   trigger: event
                                   event_type: logic_group_matrix_overlay
@@ -705,7 +755,7 @@ actions:
                               condition: template
                               value_template: >-
                                 {% if trigger_device_id != '' %}
-                                  {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                                  {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
                                   {% if active_overlays is mapping and trigger_device_id in active_overlays %}
                                     {% set active_buttons = active_overlays.get(trigger_device_id, {}).get('active_buttons', []) %}
                                     {{ not (active_buttons | count == 0 or '3' in (active_buttons | map('string') | list)) }}
@@ -726,6 +776,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyReleased
+                                - alias: "Event: Button 3 released (numeric 1)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 1
                                 - alias: "Event: Button 3 single pressed"
                                   trigger: event
                                   event_type: zwave_js_value_notification
@@ -734,6 +792,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyPressed
+                                - alias: "Event: Button 3 single pressed (numeric 0)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 0
                                 - alias: "Event: Button 3 double pressed"
                                   trigger: event
                                   event_type: zwave_js_value_notification
@@ -742,6 +808,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyPressed2x
+                                - alias: "Event: Button 3 double pressed (numeric 3)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 3
                                 - alias: "Event: Overlay activated on this device"
                                   trigger: event
                                   event_type: logic_group_matrix_overlay
@@ -828,7 +902,7 @@ actions:
                               condition: template
                               value_template: >-
                                 {% if trigger_device_id != '' %}
-                                  {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                                  {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
                                   {% if active_overlays is mapping and trigger_device_id in active_overlays %}
                                     {% set active_buttons = active_overlays.get(trigger_device_id, {}).get('active_buttons', []) %}
                                     {{ not (active_buttons | count == 0 or '4' in (active_buttons | map('string') | list)) }}
@@ -849,6 +923,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyReleased
+                                - alias: "Event: Button 4 released (numeric 1)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 1
                                 - alias: "Event: Button 4 single pressed"
                                   trigger: event
                                   event_type: zwave_js_value_notification
@@ -857,6 +939,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyPressed
+                                - alias: "Event: Button 4 single pressed (numeric 0)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 0
                                 - alias: "Event: Button 4 double pressed"
                                   trigger: event
                                   event_type: zwave_js_value_notification
@@ -865,6 +955,14 @@ actions:
                                     command_class: 91
                                     property_key: "{{ trigger_property_key_raw }}"
                                     value: KeyPressed2x
+                                - alias: "Event: Button 4 double pressed (numeric 3)"
+                                  trigger: event
+                                  event_type: zwave_js_value_notification
+                                  event_data:
+                                    device_id: "{{ trigger_device_id }}"
+                                    command_class: 91
+                                    property_key: "{{ trigger_property_key_raw }}"
+                                    value: 3
                                 - alias: "Event: Overlay activated on this device"
                                   trigger: event
                                   event_type: logic_group_matrix_overlay

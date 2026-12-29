@@ -43,13 +43,11 @@ blueprint:
 
     ### Example: Dispatching overlay activation
     ```yaml
-    action: homeassistant.fire_event
-    data:
-      event_type: logic_group_matrix_overlay
-      event_data:
-        action: activate
-        overlay_type: generic_overlay
-        device_id: "<your_matrix_device_id>"
+    event: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: generic_overlay
+      device_id: "<your_matrix_device_id>"
     ```
     </details>
   domain: automation
@@ -74,8 +72,9 @@ blueprint:
           selector:
             device:
               multiple: true
-              integration: zwave_js
-              manufacturer: Logic Group
+              filter:
+                - integration: zwave_js
+                  manufacturer: Logic Group
 
     #--- Section: Overlays --------------#
     section_overlays:
@@ -84,7 +83,6 @@ blueprint:
       description: Overlay registration and LED brightness controls.
       collapsed: true
       input:
-
         input_overlay_brightness:
           name: Overlay LED brightness (%)
           description: LED brightness percentage for buttons while this overlay is active.
@@ -424,9 +422,16 @@ blueprint:
           selector:
             action: {}
 
+        input_button_1_action_double_enable:
+          name: Enable button 1 double press action
+          description: Enable a separate action when button 1 is double pressed. When disabled, a double press falls back to the single press action.
+          default: false
+          selector:
+            boolean: {}
+
         input_button_1_action_double:
           name: Button 1 double press action (optional)
-          description: Actions to execute when button 1 is double pressed. If left empty, a double press falls back to the single press action.
+          description: Actions to execute when button 1 is double pressed and double press action is enabled.
           default: []
           selector:
             action: {}
@@ -522,9 +527,16 @@ blueprint:
           selector:
             action: {}
 
+        input_button_2_action_double_enable:
+          name: Enable button 2 double press action
+          description: Enable a separate action when button 2 is double pressed. When disabled, a double press falls back to the single press action.
+          default: false
+          selector:
+            boolean: {}
+
         input_button_2_action_double:
           name: Button 2 double press action (optional)
-          description: Actions to execute when button 2 is double pressed. If left empty, a double press falls back to the single press action.
+          description: Actions to execute when button 2 is double pressed and double press action is enabled.
           default: []
           selector:
             action: {}
@@ -620,9 +632,16 @@ blueprint:
           selector:
             action: {}
 
+        input_button_3_action_double_enable:
+          name: Enable button 3 double press action
+          description: Enable a separate action when button 3 is double pressed. When disabled, a double press falls back to the single press action.
+          default: false
+          selector:
+            boolean: {}
+
         input_button_3_action_double:
           name: Button 3 double press action (optional)
-          description: Actions to execute when button 3 is double pressed. If left empty, a double press falls back to the single press action.
+          description: Actions to execute when button 3 is double pressed and double press action is enabled.
           default: []
           selector:
             action: {}
@@ -718,9 +737,16 @@ blueprint:
           selector:
             action: {}
 
+        input_button_4_action_double_enable:
+          name: Enable button 4 double press action
+          description: Enable a separate action when button 4 is double pressed. When disabled, a double press falls back to the single press action.
+          default: false
+          selector:
+            boolean: {}
+
         input_button_4_action_double:
           name: Button 4 double press action (optional)
-          description: Actions to execute when button 4 is double pressed. If left empty, a double press falls back to the single press action.
+          description: Actions to execute when button 4 is double pressed and double press action is enabled.
           default: []
           selector:
             action: {}
@@ -818,8 +844,11 @@ trigger_variables:
   config_external_dismiss_entity: !input input_external_dismiss_entity
   config_external_dismiss_to_state: !input input_external_dismiss_to_state
   config_active_selection_helper: !input input_active_selection_helper
+  config_button_1_action_double_enable: !input input_button_1_action_double_enable
+  config_button_2_action_double_enable: !input input_button_2_action_double_enable
+  config_button_3_action_double_enable: !input input_button_3_action_double_enable
+  config_button_4_action_double_enable: !input input_button_4_action_double_enable
   config_overlay_type: !input input_overlay_type
-  config_debug_enable: !input input_debug_enable
 
 #-----------------------------------------------------------#
 #      Triggers
@@ -840,6 +869,8 @@ triggers:
 variables:
   is_system_lifecycle_trigger: >-
     {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  overlays_sensor_entity_id: >-
+    {{ integration_entities('logic_group_matrix') | select('match', '^sensor\\.') | list | first | default('sensor.logic_group_matrix_active_overlays', true) }}
   target_device_id: >-
     {% if trigger is defined and trigger is not none and trigger.platform == 'event' and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
       {{ trigger.event.data.device_id }}
@@ -876,7 +907,7 @@ conditions:
               {% if target_device_id == '' %}
                 {{ false }}
               {% else %}
-                {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+                {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
                 {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
                 {{ target_device_id not in active_overlays }}
               {% endif %}
@@ -919,18 +950,37 @@ actions:
         action: logger.set_level
         enabled: !input input_debug_enable
         data: "{{ {'logic_group_matrix_overlay_generic.' ~ (this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default'): 'debug'} }}"
-      - alias: "Repeat: Release any active overlay on configured controllers"
-        repeat:
-          for_each: >-
-            {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
-          sequence:
-            - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
-              action: logic_group_matrix.deactivate_overlay
-              continue_on_error: true
-              data:
-                device_id: "{{ repeat.item }}"
-                restore_status_leds: true
-                fire_event: false
+      - alias: "Variables: Resolve controllers to deactivate on lifecycle recovery"
+        variables:
+          cleanup_device_ids: >-
+            {% set configured = config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) %}
+            {% if configured | count > 0 %}
+              {{ configured }}
+            {% else %}
+              {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
+              {% set ns = namespace(ids=[]) %}
+              {% if active_overlays is mapping %}
+                {% for dev_id, session in active_overlays.items() %}
+                  {% if session is mapping and session.overlay_type | default('') == config_overlay_type %}
+                    {% set ns.ids = ns.ids + [dev_id] %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+              {{ ns.ids }}
+            {% endif %}
+      - alias: "Overlay: Release any active overlay on target controllers"
+        if:
+          - alias: "Verify: At least one controller is queued for cleanup"
+            condition: template
+            value_template: "{{ cleanup_device_ids | count > 0 }}"
+        then:
+          - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
+            action: logic_group_matrix.deactivate_overlay
+            continue_on_error: true
+            data:
+              device_id: "{{ cleanup_device_ids }}"
+              restore_status_leds: true
+              fire_event: false
       - alias: "Stop: Complete system lifecycle recovery"
         stop: "System lifecycle recovery completed"
 
@@ -1332,9 +1382,9 @@ actions:
                                   choose:
                                     - alias: "Execute double press action"
                                       conditions:
-                                        - alias: "Verify: Double press received"
+                                        - alias: "Verify: Double press received and enabled"
                                           condition: template
-                                          value_template: "{{ is_double_press }}"
+                                          value_template: "{{ is_double_press and config_button_1_action_double_enable }}"
                                       sequence: !input input_button_1_action_double
                                   default: !input input_button_1_action
 
@@ -1349,9 +1399,9 @@ actions:
                                   choose:
                                     - alias: "Execute double press action"
                                       conditions:
-                                        - alias: "Verify: Double press received"
+                                        - alias: "Verify: Double press received and enabled"
                                           condition: template
-                                          value_template: "{{ is_double_press }}"
+                                          value_template: "{{ is_double_press and config_button_2_action_double_enable }}"
                                       sequence: !input input_button_2_action_double
                                   default: !input input_button_2_action
 
@@ -1366,9 +1416,9 @@ actions:
                                   choose:
                                     - alias: "Execute double press action"
                                       conditions:
-                                        - alias: "Verify: Double press received"
+                                        - alias: "Verify: Double press received and enabled"
                                           condition: template
-                                          value_template: "{{ is_double_press }}"
+                                          value_template: "{{ is_double_press and config_button_3_action_double_enable }}"
                                       sequence: !input input_button_3_action_double
                                   default: !input input_button_3_action
 
@@ -1383,9 +1433,9 @@ actions:
                                   choose:
                                     - alias: "Execute double press action"
                                       conditions:
-                                        - alias: "Verify: Double press received"
+                                        - alias: "Verify: Double press received and enabled"
                                           condition: template
-                                          value_template: "{{ is_double_press }}"
+                                          value_template: "{{ is_double_press and config_button_4_action_double_enable }}"
                                       sequence: !input input_button_4_action_double
                                   default: !input input_button_4_action
                           default: []

@@ -29,7 +29,7 @@ jobs:
           category: integration
 
   quality-checks:
-    name: Python, translations, blueprints, tests, and brand assets
+    name: Lint, typing, translations, blueprints, tests, and brand assets
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -38,9 +38,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install PyYAML
-        run: python3 -m pip install --quiet pyyaml
+      - name: Install validation dependencies
+        run: python3 -m pip install --quiet pyyaml ruff mypy coverage jinja2
+      - name: Run ruff lint
+        run: ruff check custom_components tests scripts
+      - name: Run strict mypy typing check
+        run: mypy custom_components/logic_group_matrix
       - name: Run repository validation script
         run: python3 scripts/validate.py
-      - name: Run unit tests
-        run: python3 -m unittest discover -s tests -v
+      - name: Run unit tests with coverage enforcement
+        run: |
+          coverage run -m unittest discover -s tests -v
+          coverage report --include="custom_components/logic_group_matrix/*" --show-missing --fail-under=95
+          coverage report --include="custom_components/logic_group_matrix/config_flow.py" --show-missing --fail-under=100

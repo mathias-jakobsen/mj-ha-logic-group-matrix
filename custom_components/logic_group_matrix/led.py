@@ -62,7 +62,7 @@ class LedCommand:
 
     def to_override_reset_parameters(self) -> list[dict[str, int]]:
         """Serialize direct override payload for optional legacy two-step reset."""
-        override_ww = encode_warm_white(
+        override_warm_white = encode_warm_white(
             LED_MODE_OVERRIDE,
             blink=self.blink,
             blink_interval=self.blink_interval,
@@ -72,7 +72,7 @@ class LedCommand:
                 "red": self.red,
                 "green": self.green,
                 "blue": self.blue,
-                "warmWhite": override_ww,
+                "warmWhite": override_warm_white,
             }
         ]
 
@@ -87,7 +87,12 @@ def encode_warm_white(
     blink: bool = False,
     blink_interval: int = DEFAULT_BLINK_INTERVAL,
 ) -> int:
-    """Encode the ZRB5120/ZDB5100 CC 51 warmWhite bitmask (manual section 5.7.1)."""
+    """Encode the ZRB5120/ZDB5100 CC 51 warmWhite bitmask (manual section 5.7.1).
+
+    Bit 4 (WW_BIT_DIRECT) is intentionally included for status_both (112),
+    status_on (48), and status_off (80) so the physical LED updates immediately
+    in a single Z-Wave packet without waiting for the next button press.
+    """
     normalized_mode = mode if mode in VALID_LED_MODES else LED_MODE_STATUS_BOTH
 
     if normalized_mode in (LED_MODE_STATUS_BOTH, LED_MODE_OFF):

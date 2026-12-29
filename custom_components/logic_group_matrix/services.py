@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
 
-import voluptuous as vol
-
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+import voluptuous as vol
 
 from .const import (
     ATTR_ACTIVE_BUTTONS,
@@ -24,7 +30,6 @@ from .const import (
     ATTR_DEBOUNCE_MS,
     ATTR_DECOUPLE_OUTPUTS,
     ATTR_DEVICE_ID,
-    ATTR_DEVICE_IDS,
     ATTR_DISABLE_LOCAL_LED_INDICATION,
     ATTR_ENABLE_CENTRAL_SCENE,
     ATTR_ENABLE_ENHANCED_LED,
@@ -60,9 +65,12 @@ from .const import (
     SERVICE_UPDATE_OVERLAY,
     VALID_LED_MODES,
 )
+from .manager import MatrixManager
+from .profiles import MatrixDeviceProfile
 
-if TYPE_CHECKING:
-    from .manager import MatrixManager
+type ServiceHandler = Callable[
+    [ServiceCall], Awaitable[ServiceResponse] | Awaitable[None]
+]
 
 ALL_SERVICES: tuple[str, ...] = (
     SERVICE_SET_LED,
@@ -83,7 +91,7 @@ def _get_manager(hass: HomeAssistant) -> MatrixManager:
     entries = hass.config_entries.async_entries(DOMAIN)
     for entry in entries:
         runtime_data = getattr(entry, "runtime_data", None)
-        if runtime_data is not None:
+        if isinstance(runtime_data, MatrixManager):
             return runtime_data
     raise HomeAssistantError(
         translation_domain=DOMAIN,
@@ -91,17 +99,11 @@ def _get_manager(hass: HomeAssistant) -> MatrixManager:
     )
 
 
-def _resolve_device_ids(data: dict[str, Any]) -> list[str]:
-    """Extract and deduplicate target device_id / device_ids from service data."""
+def _resolve_device_ids(data: Mapping[str, Any]) -> list[str]:
+    """Extract and deduplicate target device_id value(s) from service data."""
     raw_list: list[str] = []
     if ATTR_DEVICE_ID in data and data[ATTR_DEVICE_ID]:
         raw = data[ATTR_DEVICE_ID]
-        if isinstance(raw, str):
-            raw_list.append(raw)
-        elif isinstance(raw, list):
-            raw_list.extend(str(item) for item in raw if item)
-    if ATTR_DEVICE_IDS in data and data[ATTR_DEVICE_IDS]:
-        raw = data[ATTR_DEVICE_IDS]
         if isinstance(raw, str):
             raw_list.append(raw)
         elif isinstance(raw, list):
@@ -123,10 +125,32 @@ def _resolve_device_ids(data: dict[str, Any]) -> list[str]:
     return deduplicated
 
 
-def _resolve_single_device_id(data: dict[str, Any]) -> str:
-    """Extract a single required device_id from service data."""
+def _resolve_single_device_id(data: Mapping[str, Any]) -> str:
+    """Extract a single required device_id, rejecting multiple IDs."""
     device_ids = _resolve_device_ids(data)
+    if len(device_ids) != 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="multiple_devices_not_supported",
+        )
     return device_ids[0]
+
+
+def _validate_matrix_devices(
+    manager: MatrixManager, device_ids: list[str]
+) -> dict[str, MatrixDeviceProfile]:
+    """Verify every targeted device_id is a supported Logic Group Matrix controller."""
+    profiles: dict[str, MatrixDeviceProfile] = {}
+    for device_id in device_ids:
+        profile = manager.get_device_profile(device_id)
+        if profile is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_device",
+                translation_placeholders={"device_id": device_id},
+            )
+        profiles[device_id] = profile
+    return profiles
 
 
 _ENSURE_STRING_LIST = vol.All(cv.ensure_list, [cv.string])
@@ -135,8 +159,7 @@ _COLOR_SCHEMA = vol.Any(bool, [vol.Coerce(int)], cv.string)
 
 SCHEMA_SET_LED = vol.Schema(
     {
-        vol.Optional(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
-        vol.Optional(ATTR_DEVICE_IDS): _ENSURE_STRING_LIST,
+        vol.Required(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_LEDS): dict,
         vol.Optional(ATTR_BUTTONS): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_COLOR): _COLOR_SCHEMA,
@@ -233,20 +256,18 @@ SCHEMA_CLAIM_STATUS_BUTTONS = vol.Schema(
 SCHEMA_COMMIT_STATUS_BATCH = vol.Schema(
     {
         vol.Required(ATTR_BATCH_ID): cv.string,
-        vol.Optional(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
-        vol.Optional(ATTR_DEVICE_IDS): _ENSURE_STRING_LIST,
+        vol.Required(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_FORCE, default=False): cv.boolean,
     }
 )
 
 SCHEMA_CONFIGURE_DEVICE = vol.Schema(
     {
-        vol.Optional(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
-        vol.Optional(ATTR_DEVICE_IDS): _ENSURE_STRING_LIST,
+        vol.Required(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
         vol.Optional(ATTR_DECOUPLE_OUTPUTS, default=True): cv.boolean,
         vol.Optional(ATTR_ENABLE_CENTRAL_SCENE, default=True): cv.boolean,
         vol.Optional(ATTR_ENABLE_ENHANCED_LED, default=True): cv.boolean,
-        vol.Optional(ATTR_DISABLE_LOCAL_LED_INDICATION, default=False): cv.boolean,
+        vol.Optional(ATTR_DISABLE_LOCAL_LED_INDICATION, default=True): cv.boolean,
         vol.Optional(ATTR_DEBOUNCE_MS): vol.All(
             vol.Coerce(int), vol.Range(min=10, max=2550)
         ),
@@ -261,8 +282,7 @@ SCHEMA_CONFIGURE_DEVICE = vol.Schema(
 
 SCHEMA_SET_GLOBAL_RGB_LEVEL = vol.Schema(
     {
-        vol.Optional(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
-        vol.Optional(ATTR_DEVICE_IDS): _ENSURE_STRING_LIST,
+        vol.Required(ATTR_DEVICE_ID): _ENSURE_STRING_LIST,
         vol.Required(ATTR_RED): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Required(ATTR_GREEN): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Required(ATTR_BLUE): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
@@ -276,6 +296,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_set_led(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_ids = _resolve_device_ids(call.data)
+        _validate_matrix_devices(manager, device_ids)
         result = await manager.async_set_led(
             device_ids=device_ids,
             leds=call.data.get(ATTR_LEDS),
@@ -295,6 +316,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_activate_overlay(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_id = _resolve_single_device_id(call.data)
+        _validate_matrix_devices(manager, [device_id])
         result = await manager.async_activate_overlay(
             device_id=device_id,
             overlay_type=call.data[ATTR_OVERLAY_TYPE],
@@ -312,6 +334,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_update_overlay(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_id = _resolve_single_device_id(call.data)
+        _validate_matrix_devices(manager, [device_id])
         result = await manager.async_update_overlay(
             device_id=device_id,
             overlay_type=call.data.get(ATTR_OVERLAY_TYPE),
@@ -327,15 +350,42 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def _handle_deactivate_overlay(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
-        device_id = _resolve_single_device_id(call.data)
-        result = await manager.async_deactivate_overlay(
-            device_id=device_id,
-            restore_status_leds=call.data[ATTR_RESTORE_STATUS_LEDS],
-            event_action=call.data[ATTR_EVENT_ACTION],
-            event_data=call.data.get(ATTR_EVENT_DATA),
-            fire_event=call.data[ATTR_FIRE_EVENT],
+        device_ids = _resolve_device_ids(call.data)
+        _validate_matrix_devices(manager, device_ids)
+        if len(device_ids) == 1:
+            result = await manager.async_deactivate_overlay(
+                device_id=device_ids[0],
+                restore_status_leds=call.data[ATTR_RESTORE_STATUS_LEDS],
+                event_action=call.data[ATTR_EVENT_ACTION],
+                event_data=call.data.get(ATTR_EVENT_DATA),
+                fire_event=call.data[ATTR_FIRE_EVENT],
+            )
+            return result if call.return_response else None
+
+        device_results = await asyncio.gather(
+            *(
+                manager.async_deactivate_overlay(
+                    device_id=device_id,
+                    restore_status_leds=call.data[ATTR_RESTORE_STATUS_LEDS],
+                    event_action=call.data[ATTR_EVENT_ACTION],
+                    event_data=call.data.get(ATTR_EVENT_DATA),
+                    fire_event=call.data[ATTR_FIRE_EVENT],
+                )
+                for device_id in device_ids
+            )
         )
-        return result if call.return_response else None
+        summary: dict[str, Any] = {
+            "success": True,
+            "deactivated_count": sum(
+                1 for item in device_results if item.get("was_active")
+            ),
+            "commands_sent": sum(item["commands_sent"] for item in device_results),
+            "commands_skipped": sum(
+                item["commands_skipped"] for item in device_results
+            ),
+            "devices": dict(zip(device_ids, device_results, strict=True)),
+        }
+        return summary if call.return_response else None
 
     async def _handle_clear_overlays(call: ServiceCall) -> None:
         manager = _get_manager(hass)
@@ -371,6 +421,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_commit_status_batch(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_ids = _resolve_device_ids(call.data)
+        _validate_matrix_devices(manager, device_ids)
         result = await manager.async_commit_status_batch(
             batch_id=call.data[ATTR_BATCH_ID],
             device_ids=device_ids,
@@ -381,16 +432,11 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_configure_device(call: ServiceCall) -> ServiceResponse:
         manager = _get_manager(hass)
         device_ids = _resolve_device_ids(call.data)
+        profiles = _validate_matrix_devices(manager, device_ids)
         results: dict[str, Any] = {}
 
         for device_id in device_ids:
-            profile = manager.get_device_profile(device_id)
-            if profile is None:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="unsupported_device",
-                    translation_placeholders={"device_id": device_id},
-                )
+            profile = profiles[device_id]
             applied = await manager.transport.async_configure_device(
                 device_id=device_id,
                 profile=profile,
@@ -415,6 +461,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_set_global_rgb_level(call: ServiceCall) -> None:
         manager = _get_manager(hass)
         device_ids = _resolve_device_ids(call.data)
+        _validate_matrix_devices(manager, device_ids)
         for device_id in device_ids:
             await manager.transport.async_set_global_rgb_level(
                 device_id=device_id,
@@ -423,7 +470,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 blue=call.data[ATTR_BLUE],
             )
 
-    registrations: list[tuple[str, Any, vol.Schema, SupportsResponse]] = [
+    registrations: list[tuple[str, ServiceHandler, vol.Schema, SupportsResponse]] = [
         (SERVICE_SET_LED, _handle_set_led, SCHEMA_SET_LED, SupportsResponse.OPTIONAL),
         (
             SERVICE_ACTIVATE_OVERLAY,
@@ -490,10 +537,3 @@ def async_register_services(hass: HomeAssistant) -> None:
                 schema=schema,
                 supports_response=supports_response,
             )
-
-
-def async_unregister_services(hass: HomeAssistant) -> None:
-    """Remove all registered Logic Group Matrix actions when no entries remain."""
-    for service_name in ALL_SERVICES:
-        if hass.services.has_service(DOMAIN, service_name):
-            hass.services.async_remove(DOMAIN, service_name)

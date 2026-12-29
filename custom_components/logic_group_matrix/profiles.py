@@ -53,13 +53,14 @@ def resolve_matrix_profile_from_strings(
     manufacturer: str | None,
     model: str | None,
     name: str | None = None,
+    model_id: str | None = None,
 ) -> MatrixDeviceProfile | None:
     """Resolve a Logic Group Matrix device profile from manufacturer and model strings."""
     normalized_manufacturer = (manufacturer or "").strip().lower()
     if MANUFACTURER_NAME.lower() not in normalized_manufacturer:
         return None
 
-    haystack = f"{model or ''} {name or ''}".upper()
+    haystack = f"{model or ''} {model_id or ''} {name or ''}".upper()
     for model_key, profile in MATRIX_PROFILES.items():
         if model_key in haystack:
             return profile
@@ -77,4 +78,5 @@ def resolve_matrix_profile(device: DeviceEntry) -> MatrixDeviceProfile | None:
         manufacturer=device.manufacturer,
         model=device.model,
         name=device.name,
+        model_id=getattr(device, "model_id", None),
     )

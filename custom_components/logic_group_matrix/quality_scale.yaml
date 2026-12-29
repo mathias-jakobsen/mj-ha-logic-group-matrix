@@ -40,8 +40,12 @@ rules:
   # Gold
   devices: done
   diagnostics: done
-  discovery: done
-  discovery-update-info: done
+  discovery:
+    status: exempt
+    comment: Companion integration discovering devices already paired in Z-Wave JS; does not advertise a standalone network discovery protocol.
+  discovery-update-info:
+    status: exempt
+    comment: Companion integration discovering devices already paired in Z-Wave JS; does not advertise a standalone network discovery protocol.
   docs-data-update: done
   docs-examples: done
   docs-known-limitations: done
@@ -58,9 +62,7 @@ rules:
     comment: All created entities are core operational or diagnostic controls.
   entity-translations: done
   exception-translations: done
-  icon-translations:
-    status: exempt
-    comment: Uses Material Design Icons directly on entities.
+  icon-translations: done
   reconfiguration-flow: done
   repair-issues:
     status: exempt

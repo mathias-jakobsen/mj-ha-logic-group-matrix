@@ -36,13 +36,11 @@ blueprint:
 
     ### Example: Dispatching speaker group overlay activation
     ```yaml
-    action: homeassistant.fire_event
-    data:
-      event_type: logic_group_matrix_overlay
-      event_data:
-        action: activate
-        overlay_type: speaker_group
-        device_id: "<your_matrix_device_id>"
+    event: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: speaker_group
+      device_id: "<your_matrix_device_id>"
     ```
     </details>
   domain: automation
@@ -75,7 +73,6 @@ blueprint:
       description: Overlay registration and LED brightness controls.
       collapsed: true
       input:
-
         input_overlay_brightness:
           name: Overlay LED brightness (%)
           description: LED brightness percentage for buttons while the speaker grouping overlay is active.
@@ -129,13 +126,13 @@ blueprint:
             select:
               mode: dropdown
               options:
-                - label: "Button hold (Press and hold 0.5s)"
+                - label: "Button hold (press and hold 0.5s)"
                   value: hold
                 - label: "Double click"
                   value: double_press
                 - label: "Both button hold and double click"
                   value: both
-                - label: "Disabled (Timeout only)"
+                - label: "Disabled (timeout only)"
                   value: disabled
 
         input_dismiss_buttons:
@@ -273,7 +270,7 @@ blueprint:
             select:
               mode: dropdown
               options:
-                - label: "Button 4 double click (Recommended)"
+                - label: "Button 4 double click (recommended)"
                   value: "button_4_double"
                 - label: "Button 1 double click"
                   value: "button_1_double"
@@ -281,7 +278,7 @@ blueprint:
                   value: "button_2_double"
                 - label: "Button 3 double click"
                   value: "button_3_double"
-                - label: "Button 4 single click (Overrides speaker 4)"
+                - label: "Button 4 single click (overrides speaker 4)"
                   value: "button_4_single"
 
         input_color_group_all:
@@ -466,16 +463,32 @@ blueprint:
     section_advanced:
       name: Advanced
       icon: mdi:cog-outline
-      description: Advanced overlay parameters and hardware timing options.
+      description: Advanced overlay parameters and hardware source detection options.
       collapsed: true
       input:
-
         input_overlay_type:
           name: Overlay type identifier
           description: "Unique identifier for this overlay type (default: speaker_group)."
           default: "speaker_group"
           selector:
             text: {}
+
+        input_passthrough_sources:
+          name: Hardware passthrough sources
+          description: Media player source names treated as hardware-anchored audio inputs (for example TV or Line-in) that keep the anchor speaker as session master.
+          default:
+            - "TV"
+            - "Line-in"
+          selector:
+            select:
+              multiple: true
+              custom_value: true
+              options:
+                - "TV"
+                - "Line-in"
+                - "Optical"
+                - "HDMI"
+                - "AUX"
 
     #--- Section: Debugging --------------#
     section_debugging:
@@ -513,13 +526,9 @@ trigger_variables:
   config_dismiss_gestures:       !input input_dismiss_gestures
   config_dismiss_buttons:        !input input_dismiss_buttons
   config_button_1_speaker:       !input input_button_1_speaker
-  config_button_1_name:          !input input_button_1_name
   config_button_2_speaker:       !input input_button_2_speaker
-  config_button_2_name:          !input input_button_2_name
   config_button_3_speaker:       !input input_button_3_speaker
-  config_button_3_name:          !input input_button_3_name
   config_button_4_speaker:       !input input_button_4_speaker
-  config_button_4_name:          !input input_button_4_name
   config_group_all_enable:       !input input_group_all_enable
   config_group_all_trigger:      !input input_group_all_trigger
   config_color_group_all:        !input input_color_group_all
@@ -529,7 +538,7 @@ trigger_variables:
   config_independent_media_color: !input input_independent_media_color
   config_independent_media_blink: !input input_independent_media_blink
   config_overlay_type:           !input input_overlay_type
-  config_debug_enable:           !input input_debug_enable
+  config_passthrough_sources:    !input input_passthrough_sources
 
 #-----------------------------------------------------------#
 #      Triggers
@@ -549,6 +558,8 @@ triggers:
 variables:
   is_system_lifecycle_trigger: >-
     {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  overlays_sensor_entity_id: >-
+    {{ integration_entities('logic_group_matrix') | select('match', '^sensor\\.') | list | first | default('sensor.logic_group_matrix_active_overlays', true) }}
   debug_logger: "logic_group_matrix_overlay_speaker_group.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
   target_device_id: >-
     {% if trigger is defined and trigger is not none and trigger.platform | default('') == 'event' and trigger.event is defined and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
@@ -595,7 +606,7 @@ conditions:
           - alias: "Verify: Target device is not already locked by an active overlay"
             condition: template
             value_template: >-
-              {% set active_overlays = state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true) %}
+              {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
               {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
               {{ target_device_id not in active_overlays }}
 
@@ -615,18 +626,37 @@ actions:
         condition: template
         value_template: "{{ is_system_lifecycle_trigger }}"
     then:
-      - alias: "Repeat: Deactivate any active overlay on configured controllers"
-        repeat:
-          for_each: >-
-            {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
-          sequence:
-            - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
-              action: logic_group_matrix.deactivate_overlay
-              continue_on_error: true
-              data:
-                device_id: "{{ repeat.item }}"
-                restore_status_leds: true
-                fire_event: false
+      - alias: "Variables: Resolve controllers to deactivate on lifecycle recovery"
+        variables:
+          cleanup_device_ids: >-
+            {% set configured = config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) %}
+            {% if configured | count > 0 %}
+              {{ configured }}
+            {% else %}
+              {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
+              {% set ns = namespace(ids=[]) %}
+              {% if active_overlays is mapping %}
+                {% for dev_id, session in active_overlays.items() %}
+                  {% if session is mapping and session.overlay_type | default('') == config_overlay_type %}
+                    {% set ns.ids = ns.ids + [dev_id] %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+              {{ ns.ids }}
+            {% endif %}
+      - alias: "Overlay: Release any active overlay on target controllers"
+        if:
+          - alias: "Verify: At least one controller is queued for cleanup"
+            condition: template
+            value_template: "{{ cleanup_device_ids | count > 0 }}"
+        then:
+          - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
+            action: logic_group_matrix.deactivate_overlay
+            continue_on_error: true
+            data:
+              device_id: "{{ cleanup_device_ids }}"
+              restore_status_leds: true
+              fire_event: false
       - alias: "Stop: Conclude execution after lifecycle cleanup"
         stop: "System lifecycle trigger handled"
 
@@ -669,12 +699,12 @@ actions:
         {{ color_results.colors }}
       initial_session_master: >-
         {% set master_resolution = namespace(lead='') %}
-        {% if (state_attr(config_button_1_speaker, 'source') | default('', true)) in ['TV', 'Line-in'] %}
+        {% if (state_attr(config_button_1_speaker, 'source') | default('', true)) in (config_passthrough_sources | default(['TV', 'Line-in'], true)) %}
           {% set master_resolution.lead = config_button_1_speaker %}
         {% endif %}
         {% if master_resolution.lead == '' %}
           {% for speaker_entity in active_speaker_entities %}
-            {% if (state_attr(speaker_entity, 'source') | default('', true)) in ['TV', 'Line-in'] and master_resolution.lead == '' %}
+            {% if (state_attr(speaker_entity, 'source') | default('', true)) in (config_passthrough_sources | default(['TV', 'Line-in'], true)) and master_resolution.lead == '' %}
               {% set master_resolution.lead = speaker_entity %}
             {% endif %}
           {% endfor %}
@@ -940,7 +970,7 @@ actions:
                       {% set color_group_all = resolved_speaker_colors['group_all'] %}
                       {% set color_standby = resolved_speaker_colors['standby'] %}
                       {% set color_independent = resolved_speaker_colors['independent'] %}
-                      {% set registered_overlay_entry = (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) %}
+                      {% set registered_overlay_entry = (state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true)).get(target_device_id, {}) %}
                       {% set session_master_entity = registered_overlay_entry.get('session_master', '') %}
                       {% set current_master = namespace(entity='') %}
                       {% if session_master_entity in active_speaker_entities %}
@@ -1051,17 +1081,14 @@ actions:
                           value_template: "{{ (pressed_button | string) in active_overlay_buttons }}"
                       then:
                         - alias: "Overlay: Blink pressed button LED"
-                          action: logic_group_matrix.set_led
+                          action: logic_group_matrix.update_overlay
                           continue_on_error: true
                           data:
                             device_id: "{{ target_device_id }}"
-                            mode: override
                             brightness: "{{ config_overlay_brightness }}"
-                            color_preset: white
-                            buttons:
-                              - "{{ pressed_button | string }}"
                             blink: true
                             blink_interval: 2
+                            leds: "{{ {(pressed_button | string): 'white'} }}"
 
                     - alias: "Sequence: Execute media player action"
                       sequence:
@@ -1074,14 +1101,14 @@ actions:
                           then:
                             - alias: "Variables: Resolve current master, independent playback status, and hardware source"
                               variables:
-                                registry_entry: "{{ (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) }}"
+                                registry_entry: "{{ (state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true)).get(target_device_id, {}) }}"
                                 current_master: "{{ registry_entry.get('session_master', config_button_1_speaker) }}"
                                 master_members: "{{ state_attr(current_master, 'group_members') | default([], true) }}"
-                                is_master_hardware_source: "{{ (state_attr(current_master, 'source') | default('', true)) in ['TV', 'Line-in'] }}"
+                                is_master_hardware_source: "{{ (state_attr(current_master, 'source') | default('', true)) in (config_passthrough_sources | default(['TV', 'Line-in'], true)) }}"
                                 is_target_independent: "{{ states(target_speaker) == 'playing' and target_speaker != current_master and target_speaker not in master_members }}"
                                 target_group_members: "{{ state_attr(target_speaker, 'group_members') | default([], true) }}"
                                 source_player: "{{ active_speaker_entities | reject('eq', target_speaker) | select('is_state', 'playing') | list | first | default('', true) }}"
-                                is_source_hardware_input: "{{ source_player != '' and (state_attr(source_player, 'source') | default('', true)) in ['TV', 'Line-in'] }}"
+                                is_source_hardware_input: "{{ source_player != '' and (state_attr(source_player, 'source') | default('', true)) in (config_passthrough_sources | default(['TV', 'Line-in'], true)) }}"
                                 has_music_assistant_queue: "{{ source_player != '' and state_attr(source_player, 'active_queue') is not none }}"
                             - alias: "Choose: Stop independent room playback during TV or transfer music queue"
                               choose:
@@ -1147,7 +1174,7 @@ actions:
                               variables:
                                 all_speaker_entities: "{{ active_speaker_entities }}"
                                 session_master: >-
-                                  {% set registry_entry = (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) %}
+                                  {% set registry_entry = (state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true)).get(target_device_id, {}) %}
                                   {{ registry_entry.get('session_master', '') }}
                                 current_master: >-
                                   {% set master_resolution = namespace(lead='') %}
@@ -1221,7 +1248,7 @@ actions:
                               variables:
                                 all_speaker_entities: "{{ active_speaker_entities }}"
                                 session_master: >-
-                                  {% set registry_entry = (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) %}
+                                  {% set registry_entry = (state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true)).get(target_device_id, {}) %}
                                   {{ registry_entry.get('session_master', '') }}
                                 current_master: >-
                                   {% set master_resolution = namespace(lead='') %}
@@ -1249,7 +1276,7 @@ actions:
                                   {% endif %}
                                   {{ master_resolution.lead }}
                                 target_state: "{{ states(target_speaker) }}"
-                                is_master_hardware_source: "{{ (state_attr(current_master, 'source') | default('', true)) in ['TV', 'Line-in'] }}"
+                                is_master_hardware_source: "{{ (state_attr(current_master, 'source') | default('', true)) in (config_passthrough_sources | default(['TV', 'Line-in'], true)) }}"
                                 master_members: "{{ state_attr(current_master, 'group_members') | default([], true) }}"
                                 is_target_master: "{{ target_speaker == current_master }}"
                                 is_target_joined: "{{ (target_speaker in master_members) and target_speaker != current_master }}"
@@ -1427,7 +1454,7 @@ actions:
                       {% set color_group_all = resolved_speaker_colors['group_all'] %}
                       {% set color_standby = resolved_speaker_colors['standby'] %}
                       {% set color_independent = resolved_speaker_colors['independent'] %}
-                      {% set registered_overlay_entry = (state_attr('sensor.logic_group_matrix_active_overlays', 'overlays') | default({}, true)).get(target_device_id, {}) %}
+                      {% set registered_overlay_entry = (state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true)).get(target_device_id, {}) %}
                       {% set session_master_entity = registered_overlay_entry.get('session_master', '') %}
                       {% set current_master = namespace(entity='') %}
                       {% if session_master_entity in active_speaker_entities %}

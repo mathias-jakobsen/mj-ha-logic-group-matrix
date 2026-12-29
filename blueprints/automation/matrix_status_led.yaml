@@ -58,8 +58,9 @@ blueprint:
           default: []
           selector:
             device:
-              integration: zwave_js
-              manufacturer: Logic Group
+              filter:
+                - integration: zwave_js
+                  manufacturer: Logic Group
               multiple: true
 
         input_event_context_targeting_enable:
@@ -1362,65 +1363,55 @@ trigger_variables:
   config_zwave_devices: !input input_zwave_devices
   config_event_context_targeting_enable: !input input_event_context_targeting_enable
   config_extra_triggers_enable: !input input_extra_triggers_enable
-  config_global_conditions_enable: !input input_global_conditions_enable
 
   config_mode_1_enable: !input input_mode_1_enable
-  config_mode_1_name: !input input_mode_1_name
   config_mode_1_clear_unselected: !input input_mode_1_clear_unselected
   config_mode_1_buttons: !input input_mode_1_buttons
   config_mode_1_brightness: !input input_mode_1_brightness
   config_mode_1_led_mode: !input input_mode_1_led_mode
   config_mode_1_blink_interval: !input input_mode_1_blink_interval
   config_mode_2_enable: !input input_mode_2_enable
-  config_mode_2_name: !input input_mode_2_name
   config_mode_2_clear_unselected: !input input_mode_2_clear_unselected
   config_mode_2_buttons: !input input_mode_2_buttons
   config_mode_2_brightness: !input input_mode_2_brightness
   config_mode_2_led_mode: !input input_mode_2_led_mode
   config_mode_2_blink_interval: !input input_mode_2_blink_interval
   config_mode_3_enable: !input input_mode_3_enable
-  config_mode_3_name: !input input_mode_3_name
   config_mode_3_clear_unselected: !input input_mode_3_clear_unselected
   config_mode_3_buttons: !input input_mode_3_buttons
   config_mode_3_brightness: !input input_mode_3_brightness
   config_mode_3_led_mode: !input input_mode_3_led_mode
   config_mode_3_blink_interval: !input input_mode_3_blink_interval
   config_mode_4_enable: !input input_mode_4_enable
-  config_mode_4_name: !input input_mode_4_name
   config_mode_4_clear_unselected: !input input_mode_4_clear_unselected
   config_mode_4_buttons: !input input_mode_4_buttons
   config_mode_4_brightness: !input input_mode_4_brightness
   config_mode_4_led_mode: !input input_mode_4_led_mode
   config_mode_4_blink_interval: !input input_mode_4_blink_interval
   config_mode_5_enable: !input input_mode_5_enable
-  config_mode_5_name: !input input_mode_5_name
   config_mode_5_clear_unselected: !input input_mode_5_clear_unselected
   config_mode_5_buttons: !input input_mode_5_buttons
   config_mode_5_brightness: !input input_mode_5_brightness
   config_mode_5_led_mode: !input input_mode_5_led_mode
   config_mode_5_blink_interval: !input input_mode_5_blink_interval
   config_mode_6_enable: !input input_mode_6_enable
-  config_mode_6_name: !input input_mode_6_name
   config_mode_6_clear_unselected: !input input_mode_6_clear_unselected
   config_mode_6_buttons: !input input_mode_6_buttons
   config_mode_6_brightness: !input input_mode_6_brightness
   config_mode_6_led_mode: !input input_mode_6_led_mode
   config_mode_6_blink_interval: !input input_mode_6_blink_interval
   config_mode_7_enable: !input input_mode_7_enable
-  config_mode_7_name: !input input_mode_7_name
   config_mode_7_clear_unselected: !input input_mode_7_clear_unselected
   config_mode_7_buttons: !input input_mode_7_buttons
   config_mode_7_brightness: !input input_mode_7_brightness
   config_mode_7_led_mode: !input input_mode_7_led_mode
   config_mode_7_blink_interval: !input input_mode_7_blink_interval
   config_mode_8_enable: !input input_mode_8_enable
-  config_mode_8_name: !input input_mode_8_name
   config_mode_8_clear_unselected: !input input_mode_8_clear_unselected
   config_mode_8_buttons: !input input_mode_8_buttons
   config_mode_8_brightness: !input input_mode_8_brightness
   config_mode_8_led_mode: !input input_mode_8_led_mode
   config_mode_8_blink_interval: !input input_mode_8_blink_interval
-  config_debug_enable: !input input_debug_enable
 
 #-----------------------------------------------------------#
 #      Triggers
@@ -1520,16 +1511,10 @@ actions:
         {% endif %}
 
   #--- Debug Setup & Logging ---#
-  - alias: "Logic: Configure debug logging level on reload"
-    if:
-      - alias: "Verify: Trigger is system lifecycle event"
-        condition: template
-        value_template: "{{ is_system_lifecycle_trigger }}"
-    then:
-      - alias: "Log: Set logger debug level"
-        action: logger.set_level
-        enabled: !input input_debug_enable
-        data: "{{ {debug_logger: 'debug'} }}"
+  - alias: "Log: Set logger debug level"
+    action: logger.set_level
+    enabled: !input input_debug_enable
+    data: "{{ {debug_logger: 'debug'} }}"
 
   - alias: "Log: Log trigger and context"
     action: system_log.write
@@ -1538,6 +1523,16 @@ actions:
       level: debug
       logger: "{{ debug_logger }}"
       message: "[Trigger] Platform: {{ trigger.platform | default('manual') if trigger is defined and trigger is not none else 'manual' }} | Entity: {{ trigger.entity_id | default('none') if trigger is defined and trigger is not none else 'none' }} | Target devices: {{ active_target_devices | count }} of {{ config_zwave_devices | count }}"
+
+  #--- Guard: Exit cleanly before staging if no target devices match ---#
+  - alias: "Verify: At least one target controller is resolved before staging"
+    if:
+      - alias: "Verify: No target controllers matched"
+        condition: template
+        value_template: "{{ active_target_devices | count == 0 }}"
+    then:
+      - alias: "Stop: No target controllers to update"
+        stop: "No target controllers matched"
 
   #--- Pre-Compute: Resolve color and blink parameters for all modes ---#
   - alias: "Variables: Pre-compute resolved color and blink parameters for all modes"
@@ -1837,4 +1832,4 @@ actions:
         response_variable: commit_result
         data:
           batch_id: "{{ status_batch.batch_id }}"
-          device_ids: "{{ active_target_devices }}"
+          device_id: "{{ active_target_devices }}"

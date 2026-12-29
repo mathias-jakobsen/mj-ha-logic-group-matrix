@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -20,10 +23,14 @@ from .const import (
     DEFAULT_STATUS_PACING_MS,
     DOMAIN,
     PLATFORMS,
+    ZWAVE_JS_DOMAIN,
 )
 from .manager import MatrixManager
 from .services import async_register_services
 from .zwave_transport import TransportConfig
+
+if TYPE_CHECKING:
+    from homeassistant.helpers.device_registry import DeviceEntry
 
 type MatrixConfigEntry = ConfigEntry[MatrixManager]
 
@@ -59,23 +66,29 @@ async def _async_cleanup_legacy_shadow_devices(
     hass: HomeAssistant, entry: MatrixConfigEntry
 ) -> None:
     """Remove any legacy separate per-switch devices after merging onto Z-Wave JS devices."""
-    from homeassistant.helpers import device_registry as dr
-
-    dev_reg = dr.async_get(hass)
+    device_registry = dr.async_get(hass)
     legacy_ids = [
         device.id
-        for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        )
         if any(
-            domain == DOMAIN and ident.startswith("device_")
-            for domain, ident in device.identifiers
+            domain == DOMAIN and identifier.startswith("device_")
+            for domain, identifier in device.identifiers
         )
     ]
     for device_id in legacy_ids:
-        dev_reg.async_remove_device(device_id)
+        device_registry.async_remove_device(device_id)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MatrixConfigEntry) -> bool:
     """Set up Logic Group Matrix from a config entry."""
+    if ZWAVE_JS_DOMAIN not in hass.config.components:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="zwave_js_not_ready",
+        )
+
     transport_config = _transport_config_from_entry(entry)
     failsafe_timeout = int(
         entry.options.get(
@@ -114,7 +127,19 @@ async def _async_options_updated(
 
 async def async_unload_entry(hass: HomeAssistant, entry: MatrixConfigEntry) -> bool:
     """Unload a Logic Group Matrix config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unload_ok = bool(await hass.config_entries.async_unload_platforms(entry, PLATFORMS))
     if unload_ok:
         await entry.runtime_data.async_shutdown()
     return unload_ok
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: MatrixConfigEntry,
+    device_entry: DeviceEntry,
+) -> bool:
+    """Allow removing stale Matrix devices no longer discovered in Z-Wave JS."""
+    if (DOMAIN, config_entry.entry_id) in device_entry.identifiers:
+        return False
+    manager = config_entry.runtime_data
+    return device_entry.id not in manager.devices

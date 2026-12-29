@@ -8,6 +8,7 @@ from homeassistant.components.sensor import SensorEntity, SensorStateClass
 
 from .const import DOMAIN
 from .entity import MatrixHubEntity
+from .manager import MatrixManager
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -32,10 +33,9 @@ class MatrixActiveOverlaysSensor(MatrixHubEntity, SensorEntity):
     """Central sensor tracking active overlay sessions across all Matrix wall controllers."""
 
     _attr_translation_key = "active_overlays"
-    _attr_icon = "mdi:layers-outline"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, manager: Any, entry_id: str) -> None:
+    def __init__(self, manager: MatrixManager, entry_id: str) -> None:
         """Initialize the active overlays sensor."""
         super().__init__(manager, entry_id)
         self._attr_unique_id = f"{DOMAIN}_{entry_id}_active_overlays"
