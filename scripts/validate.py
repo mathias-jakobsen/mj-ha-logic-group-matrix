@@ -14,6 +14,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-(?:beta|rc)\d{2})?$")
 EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\U00002600-\U000027BF]")
+QUOTED_PLACEHOLDER_RE = re.compile(r"'\{[a-zA-Z0-9_]+\}'")
 EXPECTED_SOURCE_PREFIX = (
     "https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/"
 )
@@ -340,6 +341,23 @@ def main() -> int:
         raise SystemExit(f"ERROR: strings.json and en.json keys differ: {sorted(s_keys ^ en_keys)}")
     if s_keys != da_keys:
         raise SystemExit(f"ERROR: strings.json and da.json keys differ: {sorted(s_keys ^ da_keys)}")
+
+    def _check_quoted_placeholders(label: str, node: object, path: str = "") -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                next_path = f"{path}.{key}" if path else str(key)
+                _check_quoted_placeholders(label, value, next_path)
+        elif isinstance(node, str) and QUOTED_PLACEHOLDER_RE.search(node):
+            raise SystemExit(
+                f"ERROR: {label} contains quoted placeholder at '{path}': {node}"
+            )
+
+    for translation_label, translation_obj in (
+        ("strings.json", strings),
+        ("translations/en.json", en),
+        ("translations/da.json", da),
+    ):
+        _check_quoted_placeholders(translation_label, translation_obj)
 
     icons_path = domain_dir / "icons.json"
     if icons_path.exists():

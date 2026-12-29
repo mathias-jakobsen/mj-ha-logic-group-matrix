@@ -97,13 +97,13 @@
       "message": "Denne handling gælder kun én Logic Group Matrix-kontakt; angiv præcis ét enheds-ID."
     },
     "invalid_batch_id": {
-      "message": "Status-LED-batch '{batch_id}' findes ikke eller er udløbet."
+      "message": "Status-LED-batch {batch_id} findes ikke eller er udløbet."
     },
     "unsupported_device": {
-      "message": "Enheden '{device_id}' er ikke en understøttet Logic Group Matrix-kontakt (ZRB5120 eller ZDB5100)."
+      "message": "Enheden {device_id} er ikke en understøttet Logic Group Matrix-kontakt (ZRB5120 eller ZDB5100)."
     },
     "zwave_transmission_failed": {
-      "message": "Kunne ikke sende Z-Wave-kommando til Matrix-enheden '{device_id}': {error}"
+      "message": "Kunne ikke sende Z-Wave-kommando til Matrix-enheden {device_id}: {error}"
     }
   },
   "services": {

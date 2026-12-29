@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2.0.1] - 2026-12-29
+
+### Fixed
+- **Hassfest translation compliance**: Removed single quotes around placeholders in exception messages across `strings.json`, `translations/en.json`, and `translations/da.json`, and added an automated check in `scripts/validate.py`.
+
 ## [v2.0.0] - 2026-12-29
 
 ### Added

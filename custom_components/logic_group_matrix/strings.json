@@ -97,13 +97,13 @@
       "message": "This action targets a single Logic Group Matrix controller; provide exactly one device ID."
     },
     "invalid_batch_id": {
-      "message": "Status LED batch '{batch_id}' does not exist or has expired."
+      "message": "Status LED batch {batch_id} does not exist or has expired."
     },
     "unsupported_device": {
-      "message": "Device '{device_id}' is not a supported Logic Group Matrix controller (ZRB5120 or ZDB5100)."
+      "message": "Device {device_id} is not a supported Logic Group Matrix controller (ZRB5120 or ZDB5100)."
     },
     "zwave_transmission_failed": {
-      "message": "Failed sending Z-Wave command to Matrix device '{device_id}': {error}"
+      "message": "Failed sending Z-Wave command to Matrix device {device_id}: {error}"
     }
   },
   "services": {
