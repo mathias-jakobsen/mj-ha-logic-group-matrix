@@ -1,6 +1,11 @@
 {
   "domain": "logic_group_matrix",
   "name": "Logic Group Matrix",
+  "categories": [
+    "buttons_remotes",
+    "plugs_switches",
+    "lighting.led_strips_controllers"
+  ],
   "codeowners": [
     "@mathias-jakobsen"
   ],
