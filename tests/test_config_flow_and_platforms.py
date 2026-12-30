@@ -607,6 +607,11 @@ class TestSetupServicesPlatformsDiagnostics(unittest.IsolatedAsyncioTestCase):
                 (DOMAIN, "device_dev_fallback"),
                 fallback_entity._attr_device_info["identifiers"],
             )
+            self.assertNotIn("via_device", fallback_entity._attr_device_info)
+            self.assertEqual(
+                fallback_entity._attr_device_info.get("via_device_id"),
+                entry.runtime_data.hub_device_id,
+            )
 
             sensor.simulate_remove()
             binary.simulate_remove()

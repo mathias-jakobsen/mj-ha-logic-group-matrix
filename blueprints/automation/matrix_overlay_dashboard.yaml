@@ -1,0 +1,2869 @@
+#-----------------------------------------------------------#
+#      Blueprint - Logic Group Matrix overlay - Modular dashboard
+#      Author: matjak
+#-----------------------------------------------------------#
+
+blueprint:
+  name: "Logic Group Matrix overlay - Modular dashboard"
+  author: matjak
+  source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_dashboard.yaml
+  description: |
+    ## Summary
+    Unified, modular transient dashboard overlay for Logic Group Matrix ZRB5120 and ZDB5100 wall controllers. Provides flexible per-button slot assignment for daytime weather indicators (precipitation, outdoor temperature, wind speed, sky conditions), vehicle climate preconditioning for up to two vehicles (including starting both vehicles via double press or dedicated button, and long press for immediate start), customizable actionable mobile push notifications, and coordinates delayed preconditioning until a scheduled departure start time.
+
+    ## Key features
+    - Supports both Logic Group Matrix ZRB5120 and ZDB5100 wall controllers.
+    - Fully flexible button slot assignment: Assign any role (precipitation, temperature, wind, sky condition, vehicle 1, vehicle 2, both vehicles, dismiss, or disabled) to each of buttons 1 to 4 independently.
+    - Selective button locking: Only assigned buttons are locked in the active overlays registry (`sensor.logic_group_matrix_active_overlays`), leaving unassigned buttons available for normal room lighting.
+    - Comprehensive daytime weather engine: Evaluates precipitation probability, rain accumulation, temperature thresholds with freezing detection, wind speed with gale warnings, and sky conditions over configurable forecast hours.
+    - Dual vehicle climate preconditioning: Supports vehicle 1 and vehicle 2 climate start actions, location tracking with home presence gating, target cabin temperature calculations, and cancellation coordination.
+    - Start both vehicles coordination: Start both vehicles via double press on any car button, a dedicated button slot, or mobile push notification with simultaneous visual LED confirmation on both car buttons.
+    - Immediate start bypass via button hold: Holding a car button down forces immediate climate start even during scheduled morning mode before the departure start time.
+    - Standalone actionable mobile push notifications: Sends customizable native Android and iOS notifications with dynamic weather text and up to 3 action buttons with automatic dismissal synchronization.
+    - Flexible triggers: Supports daily scheduled time with workday calendar filtering, room motion sensor within an active time window, open custom triggers, and on-demand manual activation via `logic_group_matrix_overlay` events.
+    - Central overlay coordination: Integrates seamlessly with `logic_group_matrix.activate_overlay` and hands control cleanly back to cached permanent status LEDs on dismissal.
+
+    ## Requirements
+    - Home Assistant 2026.3.0 or newer.
+    - Logic Group Matrix custom integration (`logic_group_matrix`).
+    - Companion blueprint `matrix_router.yaml` for wall controller button routing and `matrix_status_led.yaml` for permanent status LEDs.
+
+    ## Usage notes
+    - Assign one or more target Logic Group Matrix wall switches and configure button roles, triggers, and parameters.
+    - Ensure outputs are decoupled and Parameter 10 is set to 1 (via `logic_group_matrix.configure_device`).
+    - When using custom triggers to sync vehicle state changes with the optional climate status helper, use trigger IDs `trigger_car_1_climate_off`, `trigger_car_1_departed`, `trigger_car_2_climate_off`, or `trigger_car_2_departed`.
+    <details>
+    <summary>Event specification: On-demand overlay activation (logic_group_matrix_overlay)</summary>
+
+    ### Inbound activation event structure
+    - `event_type`: `logic_group_matrix_overlay`
+    - `action`: `activate`
+    - `overlay_type`: `morning_dashboard` (configurable via `input_overlay_type`).
+    - `device_id`: Target wall controller device ID.
+
+    ### Example: Dispatching dashboard overlay activation
+    ```yaml
+    event: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: morning_dashboard
+      device_id: "<your_matrix_device_id>"
+    ```
+    </details>
+  domain: automation
+  homeassistant:
+    min_version: "2026.3.0"
+
+  #-----------------------------------------------------------#
+  #      Inputs
+  #-----------------------------------------------------------#
+  input:
+    #--- Section: Devices --------------#
+    section_devices:
+      name: Devices
+      icon: mdi:remote
+      description: Target Logic Group Matrix wall switches for this dashboard overlay.
+      collapsed: false
+      input:
+        input_zwave_devices:
+          name: Logic Group Matrix devices
+          description: Select target Logic Group Matrix wall switches to display this dashboard overlay. Leave empty to respond to any switch.
+          default: []
+          selector:
+            device:
+              multiple: true
+              filter:
+                - integration: zwave_js
+                  manufacturer: Logic Group
+
+    #--- Section: Overlays --------------#
+    section_overlays:
+      name: Overlays
+      icon: mdi:layers-outline
+      description: Overlay registration and LED brightness controls.
+      collapsed: true
+      input:
+
+        input_overlay_brightness:
+          name: Dashboard LED brightness (%)
+          description: LED brightness percentage for buttons while this dashboard overlay is active.
+          default: 80
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    #--- Section: Dismissal --------------#
+    section_dismiss:
+      name: Dismissal
+      icon: mdi:close-circle-outline
+      description: Automatic timeout and manual gesture dismissal controls.
+      collapsed: true
+      input:
+        input_dismiss_timeout_enable:
+          name: Enable automatic timeout
+          description: Automatically close the dashboard after the configured duration of inactivity.
+          default: true
+          selector:
+            boolean: {}
+
+        input_active_duration_minutes:
+          name: Scheduled dashboard duration (minutes)
+          description: Number of minutes the dashboard remains active upon scheduled morning activation before automatically timing out.
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 120
+              step: 1
+              unit_of_measurement: min
+              mode: slider
+
+        input_manual_duration_seconds:
+          name: Manual or motion duration (seconds)
+          description: Number of seconds the dashboard remains active upon motion or on-demand manual activation before automatically timing out.
+          default: 60
+          selector:
+            number:
+              min: 10
+              max: 300
+              step: 5
+              unit_of_measurement: s
+              mode: slider
+
+        input_dismiss_manual_enable:
+          name: Enable manual dismiss
+          description: Allow closing the dashboard manually before the timeout expires.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_gestures:
+          name: Dismiss gesture
+          description: Select which gesture(s) on non-car buttons trigger an immediate manual dismissal.
+          default: hold
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "Button hold (press and hold 0.5s)"
+                  value: hold
+                - label: "Double click"
+                  value: double_press
+                - label: "Both button hold and double click"
+                  value: both
+                - label: "Disabled (timeout only)"
+                  value: disabled
+
+        input_dismiss_buttons:
+          name: Dismiss buttons
+          description: Select which physical buttons can dismiss the dashboard (leave empty or select all for any button). Car climate buttons are protected from dismissal when initiating climate.
+          default:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+          selector:
+            select:
+              multiple: true
+              mode: dropdown
+              options:
+                - label: "Button 1 (top left)"
+                  value: "1"
+                - label: "Button 2 (top right)"
+                  value: "2"
+                - label: "Button 3 (bottom left)"
+                  value: "3"
+                - label: "Button 4 (bottom right)"
+                  value: "4"
+
+        input_weather_buttons_dismiss:
+          name: Allow weather buttons to dismiss
+          description: Allow single pressing weather indicator buttons to dismiss the dashboard without activating car climate.
+          default: true
+          selector:
+            boolean: {}
+
+        input_dismiss_button_color:
+          name: Dismiss button indicator color
+          description: Indicator color for buttons configured with the dismiss role.
+          default:
+            active_choice: Preset
+            Preset: red
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Red
+                          value: red
+                        - label: "Off"
+                          value: "off"
+                        - label: White
+                          value: white
+                        - label: Cyan
+                          value: cyan
+                        - label: Yellow
+                          value: yellow
+                        - label: Magenta
+                          value: magenta
+                        - label: Orange
+                          value: orange
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_dismiss_visual_feedback:
+          name: Enable visual feedback on dismissal
+          description: Briefly illuminate active LEDs red upon manual dismissal to confirm cancellation before restoring status LEDs.
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Button Assignment --------------#
+    section_buttons:
+      name: Button assignment
+      icon: mdi:view-grid-plus-outline
+      description: Functional roles for each button on the wall switch.
+      collapsed: false
+      input:
+        input_button_1_role:
+          name: Button 1 role (top left)
+          description: Select the functional role for button 1 (top left).
+          default: weather_rain
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Precipitation indicator
+                  value: weather_rain
+                - label: Temperature indicator
+                  value: weather_temperature
+                - label: Wind speed indicator
+                  value: weather_wind
+                - label: Sky condition indicator
+                  value: weather_condition
+                - label: Vehicle 1 climate
+                  value: car_1
+                - label: Vehicle 2 climate
+                  value: car_2
+                - label: Both vehicles climate
+                  value: both_cars
+                - label: Dismiss dashboard
+                  value: dismiss
+                - label: Normal light switch (unlocked)
+                  value: disabled
+
+        input_button_2_role:
+          name: Button 2 role (top right)
+          description: Select the functional role for button 2 (top right).
+          default: weather_temperature
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Precipitation indicator
+                  value: weather_rain
+                - label: Temperature indicator
+                  value: weather_temperature
+                - label: Wind speed indicator
+                  value: weather_wind
+                - label: Sky condition indicator
+                  value: weather_condition
+                - label: Vehicle 1 climate
+                  value: car_1
+                - label: Vehicle 2 climate
+                  value: car_2
+                - label: Both vehicles climate
+                  value: both_cars
+                - label: Dismiss dashboard
+                  value: dismiss
+                - label: Normal light switch (unlocked)
+                  value: disabled
+
+        input_button_3_role:
+          name: Button 3 role (bottom left)
+          description: Select the functional role for button 3 (bottom left).
+          default: car_1
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Precipitation indicator
+                  value: weather_rain
+                - label: Temperature indicator
+                  value: weather_temperature
+                - label: Wind speed indicator
+                  value: weather_wind
+                - label: Sky condition indicator
+                  value: weather_condition
+                - label: Vehicle 1 climate
+                  value: car_1
+                - label: Vehicle 2 climate
+                  value: car_2
+                - label: Both vehicles climate
+                  value: both_cars
+                - label: Dismiss dashboard
+                  value: dismiss
+                - label: Normal light switch (unlocked)
+                  value: disabled
+
+        input_button_4_role:
+          name: Button 4 role (bottom right)
+          description: Select the functional role for button 4 (bottom right).
+          default: car_2
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Precipitation indicator
+                  value: weather_rain
+                - label: Temperature indicator
+                  value: weather_temperature
+                - label: Wind speed indicator
+                  value: weather_wind
+                - label: Sky condition indicator
+                  value: weather_condition
+                - label: Vehicle 1 climate
+                  value: car_1
+                - label: Vehicle 2 climate
+                  value: car_2
+                - label: Both vehicles climate
+                  value: both_cars
+                - label: Dismiss dashboard
+                  value: dismiss
+                - label: Normal light switch (unlocked)
+                  value: disabled
+
+    #--- Section: Activation & Triggers --------------#
+    section_triggers:
+      name: Activation and triggers
+      icon: mdi:bell-ring-outline
+      description: Configure trigger sources, schedule, and motion window.
+      collapsed: false
+      input:
+        input_scheduled_time_enable:
+          name: Enable scheduled daily activation
+          description: Enable automatic activation at a fixed daily scheduled time.
+          default: true
+          selector:
+            boolean: {}
+
+        input_scheduled_time:
+          name: Scheduled activation time
+          description: Time when the dashboard automatically activates and illuminates the wall controller.
+          default: "06:45:00"
+          selector:
+            time: {}
+
+        input_custom_triggers:
+          name: Custom triggers
+          description: Additional triggers (such as room motion sensors, door contacts, timers, or alarm clocks) that activate this dashboard overlay.
+          default: []
+          selector:
+            trigger: {}
+
+        input_time_window_enable:
+          name: Enable active time window for custom triggers
+          description: Require custom triggers (such as motion sensors) to occur within the configured start and end time window. Does not restrict on-demand manual activation events.
+          default: false
+          selector:
+            boolean: {}
+
+        input_time_window_start:
+          name: Active window start time
+          description: Earliest time of day when custom triggers are allowed to activate the dashboard.
+          default: "06:00:00"
+          selector:
+            time: {}
+
+        input_time_window_end:
+          name: Active window end time
+          description: Latest time of day when custom triggers are allowed to activate the dashboard.
+          default: "12:00:00"
+          selector:
+            time: {}
+
+    #--- Section: Schedule & Calendar --------------#
+    section_schedule_calendar:
+      name: Workday and calendar schedule
+      icon: mdi:calendar-clock
+      description: Configure workday criteria and calendar filtering for vehicle climate and scheduled activation.
+      collapsed: true
+      input:
+        input_schedule_mode:
+          name: Car climate schedule mode
+          description: Select criteria for when car climate selection should be active.
+          default: calendar_workdays
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Workdays only (calendar event match)
+                  value: calendar_workdays
+                - label: Weekdays only (Monday to Friday)
+                  value: weekdays
+                - label: Every day (including weekends)
+                  value: every_day
+
+        input_calendar_entity:
+          name: Work calendar entity
+          description: Calendar entity checked when schedule mode is set to workdays only.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: calendar
+
+        input_calendar_keyword:
+          name: Work calendar search keyword
+          description: Keyword in event summary used to identify workdays.
+          default: "Work"
+          selector:
+            text: {}
+
+        input_weather_display_on_non_car_days:
+          name: Display weather on non-car days
+          description: Display weather indicators on days without car climate while suppressing car buttons and leaving them as normal room lights.
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Weather Forecast Source --------------#
+    section_weather_source:
+      name: Weather forecast source
+      icon: mdi:weather-partly-cloudy
+      description: Weather forecast entity and horizon evaluated for daytime conditions.
+      collapsed: true
+      input:
+        input_weather_entity:
+          name: Weather entity
+          description: Weather entity providing hourly forecasts.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: weather
+
+        input_weather_temperature_entity:
+          name: Current outdoor temperature entity (optional)
+          description: Optional external temperature sensor or weather entity for current temperature. If left empty, temperature is read directly from the main weather entity attribute.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                - domain: weather
+
+        input_forecast_hours:
+          name: Forecast analysis horizon (hours)
+          description: Number of hourly daytime forecasts to evaluate ahead.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 24
+              step: 1
+              unit_of_measurement: h
+              mode: slider
+
+    #--- Section: Precipitation Indicator --------------#
+    section_weather_rain:
+      name: Precipitation
+      icon: mdi:weather-rainy
+      description: Precipitation probability, accumulation thresholds, and LED colors.
+      collapsed: true
+      input:
+        input_weather_rain_threshold:
+          name: High rain probability threshold (%)
+          description: Precipitation probability percentage considered steady rain risk.
+          default: 40
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 5
+              unit_of_measurement: "%"
+              mode: slider
+
+        input_weather_rain_accumulation_threshold:
+          name: Rain accumulation threshold (mm)
+          description: Total precipitation accumulation above which steady rain is indicated.
+          default: 1.0
+          selector:
+            number:
+              min: 0.1
+              max: 10.0
+              step: 0.1
+              unit_of_measurement: mm
+              mode: slider
+
+        input_weather_rain_heavy_color:
+          name: Heavy rain indicator color
+          description: Indicator color when heavy rain or downpours are forecasted.
+          default:
+            active_choice: Preset
+            Preset: blue
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Blue
+                          value: blue
+                        - label: Cyan
+                          value: cyan
+                        - label: Magenta
+                          value: magenta
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_rain_heavy_blink:
+          name: Blink button on heavy rain
+          description: Enable hardware blinking on rain button when heavy rainfall is forecasted.
+          default: true
+          selector:
+            boolean: {}
+
+        input_weather_rain_high_color:
+          name: Steady rain indicator color
+          description: Indicator color when steady rain is forecasted.
+          default:
+            active_choice: Preset
+            Preset: blue
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Blue
+                          value: blue
+                        - label: Cyan
+                          value: cyan
+                        - label: Red
+                          value: red
+                        - label: Yellow
+                          value: yellow
+                        - label: Magenta
+                          value: magenta
+                        - label: White
+                          value: white
+                        - label: Orange
+                          value: orange
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_rain_shower_color:
+          name: Shower rain indicator color
+          description: Indicator color when light rain or showers are forecasted.
+          default:
+            active_choice: Preset
+            Preset: cyan
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Cyan
+                          value: cyan
+                        - label: Blue
+                          value: blue
+                        - label: White
+                          value: white
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_rain_dry_color:
+          name: Dry weather indicator color
+          description: Indicator color when dry weather is forecasted.
+          default:
+            active_choice: Preset
+            Preset: "off"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Off"
+                          value: "off"
+                        - label: White
+                          value: white
+                        - label: Green
+                          value: green
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+    #--- Section: Temperature Indicator --------------#
+    section_weather_temp:
+      name: Temperature
+      icon: mdi:thermometer
+      description: Outdoor temperature thresholds and LED colors.
+      collapsed: true
+      input:
+        input_weather_temp_freezing_threshold:
+          name: Freezing temperature threshold (°C)
+          description: Outdoor temperature threshold below which freezing conditions are indicated.
+          default: 0.0
+          selector:
+            number:
+              min: -15.0
+              max: 5.0
+              step: 0.5
+              unit_of_measurement: "°C"
+              mode: slider
+
+        input_weather_temp_cold_threshold:
+          name: Cold temperature threshold (°C)
+          description: Outdoor temperature threshold below which cold conditions are indicated.
+          default: 14.0
+          selector:
+            number:
+              min: -10.0
+              max: 20.0
+              step: 0.5
+              unit_of_measurement: "°C"
+              mode: slider
+
+        input_weather_temp_warm_threshold:
+          name: Warm temperature threshold (°C)
+          description: Outdoor temperature threshold above which warm conditions are indicated.
+          default: 22.0
+          selector:
+            number:
+              min: 15.0
+              max: 35.0
+              step: 0.5
+              unit_of_measurement: "°C"
+              mode: slider
+
+        input_weather_temp_freezing_color:
+          name: Freezing temperature color
+          description: Indicator color when temperature is below freezing.
+          default:
+            active_choice: Preset
+            Preset: magenta
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Magenta
+                          value: magenta
+                        - label: Blue
+                          value: blue
+                        - label: Cyan
+                          value: cyan
+                        - label: White
+                          value: white
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_temp_cold_color:
+          name: Cold temperature color
+          description: Indicator color when outdoor temperature is cold.
+          default:
+            active_choice: Preset
+            Preset: blue
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Blue
+                          value: blue
+                        - label: Cyan
+                          value: cyan
+                        - label: White
+                          value: white
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_temp_mild_color:
+          name: Mild temperature color
+          description: Indicator color when outdoor temperature is mild.
+          default:
+            active_choice: Preset
+            Preset: white
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: White
+                          value: white
+                        - label: Green
+                          value: green
+                        - label: Yellow
+                          value: yellow
+                        - label: Cyan
+                          value: cyan
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_temp_warm_color:
+          name: Warm temperature color
+          description: Indicator color when outdoor temperature is warm.
+          default:
+            active_choice: Preset
+            Preset: orange
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Orange
+                          value: orange
+                        - label: Red
+                          value: red
+                        - label: Yellow
+                          value: yellow
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+    #--- Section: Wind Speed Indicator --------------#
+    section_weather_wind:
+      name: Wind speed
+      icon: mdi:weather-windy
+      description: Wind speed thresholds and LED colors for daytime wind evaluation.
+      collapsed: true
+      input:
+        input_weather_wind_fresh_threshold:
+          name: Fresh breeze threshold (km/h)
+          description: Wind speed threshold above which fresh breeze conditions are indicated.
+          default: 25.0
+          selector:
+            number:
+              min: 10.0
+              max: 50.0
+              step: 1.0
+              unit_of_measurement: km/h
+              mode: slider
+
+        input_weather_wind_gale_threshold:
+          name: Strong wind threshold (km/h)
+          description: Wind speed threshold above which strong wind or gale conditions are indicated.
+          default: 45.0
+          selector:
+            number:
+              min: 30.0
+              max: 80.0
+              step: 1.0
+              unit_of_measurement: km/h
+              mode: slider
+
+        input_weather_wind_calm_color:
+          name: Calm wind color
+          description: Indicator color when wind is calm or light.
+          default:
+            active_choice: Preset
+            Preset: "off"
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: "Off"
+                          value: "off"
+                        - label: Green
+                          value: green
+                        - label: White
+                          value: white
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_wind_fresh_color:
+          name: Fresh breeze color
+          description: Indicator color when wind is fresh or moderate.
+          default:
+            active_choice: Preset
+            Preset: yellow
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Yellow
+                          value: yellow
+                        - label: Cyan
+                          value: cyan
+                        - label: White
+                          value: white
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_wind_gale_color:
+          name: Strong wind color
+          description: Indicator color when wind is strong or stormy.
+          default:
+            active_choice: Preset
+            Preset: orange
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Orange
+                          value: orange
+                        - label: Red
+                          value: red
+                        - label: Magenta
+                          value: magenta
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_wind_gale_blink:
+          name: Blink button on strong wind
+          description: Enable hardware blinking on wind button when strong winds or gales are forecasted.
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Sky Condition Indicator --------------#
+    section_weather_condition:
+      name: Sky condition
+      icon: mdi:weather-sunny
+      description: Sky condition presets and LED colors for daytime cloud and solar evaluation.
+      collapsed: true
+      input:
+        input_weather_condition_sunny_color:
+          name: Sunny and clear sky color
+          description: Indicator color when clear or sunny skies are forecasted.
+          default:
+            active_choice: Preset
+            Preset: yellow
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Yellow
+                          value: yellow
+                        - label: Orange
+                          value: orange
+                        - label: White
+                          value: white
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_condition_cloudy_color:
+          name: Overcast and cloudy sky color
+          description: Indicator color when cloudy or overcast skies are forecasted.
+          default:
+            active_choice: Preset
+            Preset: white
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: White
+                          value: white
+                        - label: Cyan
+                          value: cyan
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_condition_fog_color:
+          name: Fog and mist color
+          description: Indicator color when fog or mist is forecasted.
+          default:
+            active_choice: Preset
+            Preset: cyan
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Cyan
+                          value: cyan
+                        - label: White
+                          value: white
+                        - label: "Off"
+                          value: "off"
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_condition_storm_color:
+          name: Thunderstorm color
+          description: Indicator color when thunderstorms are forecasted.
+          default:
+            active_choice: Preset
+            Preset: magenta
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Magenta
+                          value: magenta
+                        - label: Red
+                          value: red
+                        - label: Yellow
+                          value: yellow
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_weather_condition_storm_blink:
+          name: Blink button on thunderstorm
+          description: Enable hardware blinking on condition button when thunderstorms are forecasted.
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Vehicle Climate Coordination --------------#
+    section_car_climate:
+      name: Vehicle climate
+      icon: mdi:car-electric
+      description: Pre-departure cabin conditioning timing, target temperatures, and dual vehicle coordination.
+      collapsed: true
+      input:
+        input_climate_start_time:
+          name: Scheduled climate start time
+          description: Time when vehicle climate turns on during scheduled morning activation.
+          default: "07:10:00"
+          selector:
+            time: {}
+
+        input_manual_trigger_immediate_climate:
+          name: Immediate climate start on manual activation
+          description: Start vehicle climate immediately when activated on-demand or by motion, bypassing the scheduled departure start time.
+          default: true
+          selector:
+            boolean: {}
+
+        input_allow_double_press_both_cars:
+          name: Allow double press to start both vehicles
+          description: Double pressing any car button starts climate in both vehicle 1 and vehicle 2 simultaneously (if vehicle 2 is enabled and both vehicles are at home).
+          default: true
+          selector:
+            boolean: {}
+
+        input_allow_hold_immediate_climate:
+          name: Allow holding button for immediate climate start
+          description: Holding a car button down forces immediate climate start even during scheduled morning mode before the departure start time.
+          default: true
+          selector:
+            boolean: {}
+
+        input_cabin_temp_cold:
+          name: Cold weather target temperature (°C)
+          description: Target vehicle cabin temperature applied when outdoor conditions are cold.
+          default: 21.5
+          selector:
+            number:
+              min: 18.0
+              max: 26.0
+              step: 0.5
+              unit_of_measurement: "°C"
+              mode: slider
+
+        input_cabin_temp_mild:
+          name: Mild weather target temperature (°C)
+          description: Target vehicle cabin temperature applied when outdoor conditions are mild.
+          default: 21.0
+          selector:
+            number:
+              min: 18.0
+              max: 26.0
+              step: 0.5
+              unit_of_measurement: "°C"
+              mode: slider
+
+        input_cabin_temp_warm:
+          name: Warm weather target temperature (°C)
+          description: Target vehicle cabin temperature applied when outdoor conditions are warm.
+          default: 20.0
+          selector:
+            number:
+              min: 18.0
+              max: 26.0
+              step: 0.5
+              unit_of_measurement: "°C"
+              mode: slider
+
+        input_cancel_other_vehicle:
+          name: Cancel other vehicle on new selection
+          description: Automatically cancel any pending scheduled start of the other vehicle when a vehicle is selected.
+          default: true
+          selector:
+            boolean: {}
+
+        input_turn_off_other_vehicle:
+          name: Turn off other vehicle if already running
+          description: If the other vehicle has already started climate heating or cooling, execute its stop action when a new vehicle is selected.
+          default: false
+          selector:
+            boolean: {}
+
+        input_climate_status_helper:
+          name: Climate status helper (optional)
+          description: Optional input_text helper updated with the active or scheduled vehicle identifier (car_1, car_2, or both_cars) for permanent status LED automations.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: input_text
+
+    #--- Section: Vehicle 1 --------------#
+    section_car_1:
+      name: Vehicle 1
+      icon: mdi:car-side
+      description: Configuration for vehicle 1.
+      collapsed: true
+      input:
+        input_car_1_enable:
+          name: Enable vehicle 1
+          description: Enable vehicle 1 in this dashboard.
+          default: true
+          selector:
+            boolean: {}
+
+        input_car_1_name:
+          name: Vehicle 1 title
+          description: Display name for vehicle 1.
+          default: "Vehicle 1"
+          selector:
+            text: {}
+
+        input_car_1_tracker_entity:
+          name: Vehicle 1 location tracker (optional)
+          description: Device tracker, person, or binary sensor tracking whether vehicle 1 is at home. When not home, its button LED is turned off and vehicle selection is suppressed.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: device_tracker
+                - domain: person
+                - domain: binary_sensor
+
+        input_car_1_climate_entity:
+          name: Vehicle 1 climate entity (optional)
+          description: Climate, binary sensor, switch, or sensor entity indicating whether vehicle 1 climate or preconditioning is currently running.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: climate
+                - domain: binary_sensor
+                - domain: switch
+                - domain: sensor
+
+        input_car_1_action:
+          name: Vehicle 1 climate action
+          description: Action sequence executed to start climate on vehicle 1. You can reference {{ target_cabin_temperature }} in action templates.
+          default: []
+          selector:
+            action: {}
+
+        input_car_1_stop_action:
+          name: Vehicle 1 climate stop action (optional)
+          description: Action sequence executed to stop climate preconditioning on vehicle 1 if cancelled or replaced.
+          default: []
+          selector:
+            action: {}
+
+        input_car_1_color:
+          name: Vehicle 1 indicator color
+          description: Indicator color for vehicle 1 button.
+          default:
+            active_choice: Preset
+            Preset: white
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: White
+                          value: white
+                        - label: Red
+                          value: red
+                        - label: Blue
+                          value: blue
+                        - label: Cyan
+                          value: cyan
+                        - label: Green
+                          value: green
+                        - label: Yellow
+                          value: yellow
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_car_1_blink:
+          name: Vehicle 1 blink while awaiting selection
+          description: Blink vehicle 1 button LED while awaiting vehicle selection (only when at home).
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Vehicle 2 --------------#
+    section_car_2:
+      name: Vehicle 2
+      icon: mdi:car-side
+      description: Configuration for vehicle 2.
+      collapsed: true
+      input:
+        input_car_2_enable:
+          name: Enable vehicle 2
+          description: Enable vehicle 2 in this dashboard.
+          default: true
+          selector:
+            boolean: {}
+
+        input_car_2_name:
+          name: Vehicle 2 title
+          description: Display name for vehicle 2.
+          default: "Vehicle 2"
+          selector:
+            text: {}
+
+        input_car_2_tracker_entity:
+          name: Vehicle 2 location tracker (optional)
+          description: Device tracker, person, or binary sensor tracking whether vehicle 2 is at home. When not home, its button LED is turned off and vehicle selection is suppressed.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: device_tracker
+                - domain: person
+                - domain: binary_sensor
+
+        input_car_2_climate_entity:
+          name: Vehicle 2 climate entity (optional)
+          description: Climate, binary sensor, switch, or sensor entity indicating whether vehicle 2 climate or preconditioning is currently running.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: climate
+                - domain: binary_sensor
+                - domain: switch
+                - domain: sensor
+
+        input_car_2_action:
+          name: Vehicle 2 climate action
+          description: Action sequence executed to start climate on vehicle 2. You can reference {{ target_cabin_temperature }} in action templates.
+          default: []
+          selector:
+            action: {}
+
+        input_car_2_stop_action:
+          name: Vehicle 2 climate stop action (optional)
+          description: Action sequence executed to stop climate preconditioning on vehicle 2 if cancelled or replaced.
+          default: []
+          selector:
+            action: {}
+
+        input_car_2_color:
+          name: Vehicle 2 indicator color
+          description: Indicator color for vehicle 2 button.
+          default:
+            active_choice: Preset
+            Preset: yellow
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Yellow
+                          value: yellow
+                        - label: Cyan
+                          value: cyan
+                        - label: Green
+                          value: green
+                        - label: Orange
+                          value: orange
+                        - label: White
+                          value: white
+                        - label: Red
+                          value: red
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_car_2_blink:
+          name: Vehicle 2 blink while awaiting selection
+          description: Blink vehicle 2 button LED while awaiting vehicle selection (only when at home).
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Both Vehicles Indicator --------------#
+    section_both_cars:
+      name: Both vehicles indicator
+      icon: mdi:car-multiple
+      description: Indicator color and blinking for dedicated both vehicles button slot.
+      collapsed: true
+      input:
+        input_both_cars_color:
+          name: Both vehicles indicator color
+          description: Indicator color for button assigned to both vehicles.
+          default:
+            active_choice: Preset
+            Preset: green
+          selector:
+            choose:
+              choices:
+                Preset:
+                  selector:
+                    select:
+                      mode: dropdown
+                      options:
+                        - label: Green
+                          value: green
+                        - label: Cyan
+                          value: cyan
+                        - label: Blue
+                          value: blue
+                        - label: White
+                          value: white
+                        - label: Yellow
+                          value: yellow
+                        - label: Magenta
+                          value: magenta
+                RGB:
+                  selector:
+                    color_rgb: {}
+
+        input_both_cars_blink:
+          name: Both vehicles blink while awaiting selection
+          description: Blink both vehicles button LED while awaiting selection (only when both cars are home).
+          default: true
+          selector:
+            boolean: {}
+
+    #--- Section: Mobile Notification --------------#
+    section_notification:
+      name: Mobile notification
+      icon: mdi:cellphone-message
+      description: Push notification options for mobile devices with actionable response buttons.
+      collapsed: true
+      input:
+        input_enable_notification:
+          name: Enable mobile notification
+          description: Send actionable push notification to mobile phone when car climate selection is active.
+          default: true
+          selector:
+            boolean: {}
+
+        input_notify_entity:
+          name: Target mobile notify entity
+          description: Target notification entities, devices, areas, or labels. Leave empty to automatically notify all Home Assistant Companion mobile_app devices.
+          default: {}
+          selector:
+            target:
+              entity:
+                domain: notify
+
+        input_notification_trigger_mode:
+          name: Notification trigger criteria
+          description: Select which activations send mobile push notifications.
+          default: schedule
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Scheduled morning time only
+                  value: schedule
+                - label: Scheduled time or custom triggers
+                  value: custom_and_schedule
+                - label: Always send on any activation
+                  value: always
+
+        input_notification_tag:
+          name: Notification tag
+          description: Unique notification tag used for replacement and remote dismissal.
+          default: "car_climate_morning_departure"
+          selector:
+            text: {}
+
+        input_notification_critical:
+          name: Critical notification
+          description: Send high-priority critical alert that bypasses do-not-disturb and wakes the device immediately.
+          default: true
+          selector:
+            boolean: {}
+
+        input_notification_title:
+          name: Notification title
+          description: Title text for the push notification.
+          default: "Vehicle climate and morning weather"
+          selector:
+            text: {}
+
+        input_notification_custom_message:
+          name: Custom notification message (optional)
+          description: Optional custom message text. If left empty, a dynamic morning summary with outdoor temperature, precipitation, and vehicle preheating schedule is automatically generated.
+          default: ""
+          selector:
+            text:
+              multiline: true
+
+        input_notification_allow_both_cars:
+          name: Include start both vehicles action
+          description: Add action button to start both vehicles when both are enabled and at home (respecting the 3-action mobile limit).
+          default: true
+          selector:
+            boolean: {}
+
+        input_notification_both_cars_label:
+          name: Both vehicles action button label
+          description: Label used for the mobile notification action button that starts both vehicles.
+          default: "Both vehicles"
+          selector:
+            text: {}
+
+        input_notification_dismiss_label:
+          name: Dismiss action button label
+          description: Label used for the mobile notification action button that dismisses vehicle preconditioning.
+          default: "No climate"
+          selector:
+            text: {}
+
+    #--- Section: Advanced --------------#
+    section_advanced:
+      name: Advanced
+      icon: mdi:cog-outline
+      description: Advanced overlay configuration and registry options.
+      collapsed: true
+      input:
+
+        input_overlay_type:
+          name: Overlay type identifier
+          description: "Unique identifier for this overlay type (default: morning_dashboard). Used for active overlays registry and lifecycle events."
+          default: "morning_dashboard"
+          selector:
+            text: {}
+
+    #--- Section: Debugging --------------#
+    section_debugging:
+      name: Debugging
+      icon: mdi:bug-outline
+      description: Options for troubleshooting and debug logging in Home Assistant.
+      collapsed: true
+      input:
+        input_debug_enable:
+          name: Enable debugging
+          description: Write detailed diagnostic logs to the Home Assistant system log.
+          default: false
+          selector:
+            boolean: {}
+
+#-----------------------------------------------------------#
+#      Automation Execution & Mode
+#-----------------------------------------------------------#
+mode: parallel
+max: 10
+max_exceeded: silent
+
+trace:
+  stored_traces: 20
+
+#-----------------------------------------------------------#
+#      Trigger Variables
+#-----------------------------------------------------------#
+trigger_variables:
+  config_zwave_devices:                       !input input_zwave_devices
+  config_overlay_brightness:                  !input input_overlay_brightness
+  config_button_1_role:                       !input input_button_1_role
+  config_button_2_role:                       !input input_button_2_role
+  config_button_3_role:                       !input input_button_3_role
+  config_button_4_role:                       !input input_button_4_role
+  config_dismiss_timeout_enable:              !input input_dismiss_timeout_enable
+  config_dismiss_manual_enable:               !input input_dismiss_manual_enable
+  config_dismiss_gestures:                    !input input_dismiss_gestures
+  config_dismiss_buttons:                     !input input_dismiss_buttons
+  config_weather_buttons_dismiss:             !input input_weather_buttons_dismiss
+  config_dismiss_button_color:                !input input_dismiss_button_color
+  config_dismiss_visual_feedback:             !input input_dismiss_visual_feedback
+  config_scheduled_time_enable:               !input input_scheduled_time_enable
+  config_scheduled_time:                      !input input_scheduled_time
+  config_time_window_enable:                  !input input_time_window_enable
+  config_time_window_start:                   !input input_time_window_start
+  config_time_window_end:                     !input input_time_window_end
+  config_active_duration_minutes:             !input input_active_duration_minutes
+  config_manual_duration_seconds:             !input input_manual_duration_seconds
+  config_schedule_mode:                       !input input_schedule_mode
+  config_calendar_entity:                     !input input_calendar_entity
+  config_calendar_keyword:                    !input input_calendar_keyword
+  config_weather_display_on_non_car_days:     !input input_weather_display_on_non_car_days
+  config_weather_entity:                      !input input_weather_entity
+  config_weather_temperature_entity:          !input input_weather_temperature_entity
+  config_forecast_hours:                      !input input_forecast_hours
+  config_weather_rain_threshold:              !input input_weather_rain_threshold
+  config_weather_rain_accumulation_threshold: !input input_weather_rain_accumulation_threshold
+  config_weather_rain_heavy_color:            !input input_weather_rain_heavy_color
+  config_weather_rain_heavy_blink:            !input input_weather_rain_heavy_blink
+  config_weather_rain_high_color:             !input input_weather_rain_high_color
+  config_weather_rain_shower_color:           !input input_weather_rain_shower_color
+  config_weather_rain_dry_color:              !input input_weather_rain_dry_color
+  config_weather_temp_freezing_threshold:     !input input_weather_temp_freezing_threshold
+  config_weather_temp_cold_threshold:         !input input_weather_temp_cold_threshold
+  config_weather_temp_warm_threshold:         !input input_weather_temp_warm_threshold
+  config_weather_temp_freezing_color:         !input input_weather_temp_freezing_color
+  config_weather_temp_cold_color:             !input input_weather_temp_cold_color
+  config_weather_temp_mild_color:             !input input_weather_temp_mild_color
+  config_weather_temp_warm_color:             !input input_weather_temp_warm_color
+  config_weather_wind_fresh_threshold:        !input input_weather_wind_fresh_threshold
+  config_weather_wind_gale_threshold:         !input input_weather_wind_gale_threshold
+  config_weather_wind_calm_color:             !input input_weather_wind_calm_color
+  config_weather_wind_fresh_color:            !input input_weather_wind_fresh_color
+  config_weather_wind_gale_color:             !input input_weather_wind_gale_color
+  config_weather_wind_gale_blink:             !input input_weather_wind_gale_blink
+  config_weather_condition_sunny_color:       !input input_weather_condition_sunny_color
+  config_weather_condition_cloudy_color:      !input input_weather_condition_cloudy_color
+  config_weather_condition_fog_color:         !input input_weather_condition_fog_color
+  config_weather_condition_storm_color:       !input input_weather_condition_storm_color
+  config_weather_condition_storm_blink:       !input input_weather_condition_storm_blink
+  config_climate_start_time:                  !input input_climate_start_time
+  config_manual_trigger_immediate_climate:    !input input_manual_trigger_immediate_climate
+  config_allow_double_press_both_cars:        !input input_allow_double_press_both_cars
+  config_allow_hold_immediate_climate:        !input input_allow_hold_immediate_climate
+  config_cabin_temp_cold:                     !input input_cabin_temp_cold
+  config_cabin_temp_mild:                     !input input_cabin_temp_mild
+  config_cabin_temp_warm:                     !input input_cabin_temp_warm
+  config_cancel_other_vehicle:                !input input_cancel_other_vehicle
+  config_turn_off_other_vehicle:              !input input_turn_off_other_vehicle
+  config_climate_status_helper:               !input input_climate_status_helper
+  config_car_1_enable:                        !input input_car_1_enable
+  config_car_1_name:                          !input input_car_1_name
+  config_car_1_tracker_entity:                !input input_car_1_tracker_entity
+  config_car_1_climate_entity:                !input input_car_1_climate_entity
+  config_car_1_color:                         !input input_car_1_color
+  config_car_1_blink:                         !input input_car_1_blink
+  config_car_2_enable:                        !input input_car_2_enable
+  config_car_2_name:                          !input input_car_2_name
+  config_car_2_tracker_entity:                !input input_car_2_tracker_entity
+  config_car_2_climate_entity:                !input input_car_2_climate_entity
+  config_car_2_color:                         !input input_car_2_color
+  config_car_2_blink:                         !input input_car_2_blink
+  config_both_cars_color:                     !input input_both_cars_color
+  config_both_cars_blink:                     !input input_both_cars_blink
+  config_enable_notification:                 !input input_enable_notification
+  config_notify_entity:                       !input input_notify_entity
+  config_notification_trigger_mode:           !input input_notification_trigger_mode
+  config_notification_tag:                    !input input_notification_tag
+  config_notification_critical:               !input input_notification_critical
+  config_notification_title:                  !input input_notification_title
+  config_notification_custom_message:         !input input_notification_custom_message
+  config_notification_allow_both_cars:        !input input_notification_allow_both_cars
+  config_notification_both_cars_label:        !input input_notification_both_cars_label
+  config_notification_dismiss_label:          !input input_notification_dismiss_label
+  config_overlay_type:                        !input input_overlay_type
+  config_debug_enable:                        !input input_debug_enable
+
+#-----------------------------------------------------------#
+#      Triggers
+#-----------------------------------------------------------#
+triggers:
+  - alias: "Event: On-demand overlay activate event received"
+    trigger: event
+    event_type: logic_group_matrix_overlay
+    event_data:
+      action: activate
+      overlay_type: !input input_overlay_type
+    id: trigger_overlay_activate
+
+  - alias: "Time: Scheduled morning activation time reached"
+    trigger: time
+    at: !input input_scheduled_time
+    id: trigger_scheduled_time
+
+  - triggers: !input input_custom_triggers
+
+  - alias: "Event: Climate cancel event received"
+    trigger: event
+    event_type: logic_group_matrix_overlay
+    event_data:
+      action: cancel_climate
+      overlay_type: !input input_overlay_type
+    id: trigger_cancel_climate_event
+
+  - alias: "Event: Climate reset event received"
+    trigger: event
+    event_type: logic_group_matrix_overlay
+    event_data:
+      action: reset_climate
+    id: trigger_reset_climate_event
+
+  - alias: "Time: Morning cutoff cleanup time reached"
+    trigger: time
+    at: "09:30:00"
+    id: trigger_cutoff_time
+
+#-----------------------------------------------------------#
+#      Variables
+#-----------------------------------------------------------#
+variables:
+  is_system_lifecycle_trigger: >-
+    {{ trigger is not defined or trigger is none or trigger.platform is none }}
+  is_cutoff_trigger: >-
+    {{ trigger is defined and trigger is not none and trigger.id | default('') == 'trigger_cutoff_time' }}
+  is_climate_cancel_trigger: >-
+    {{ trigger is defined and trigger is not none and trigger.id | default('') in ['trigger_cancel_climate_event', 'trigger_reset_climate_event'] }}
+  is_climate_sync_trigger: >-
+    {{ trigger is defined and trigger is not none and trigger.id | default('') in ['trigger_car_1_climate_off', 'trigger_car_2_climate_off', 'trigger_car_1_departed', 'trigger_car_2_departed'] }}
+  is_maintenance_trigger: >-
+    {{ is_system_lifecycle_trigger or is_cutoff_trigger or is_climate_cancel_trigger or is_climate_sync_trigger }}
+  overlays_sensor_entity_id: >-
+    {{ integration_entities('logic_group_matrix') | select('match', '^sensor\\.') | list | first | default('sensor.logic_group_matrix_active_overlays', true) }}
+  resolved_notify_actions: >-
+    {% set raw_items = namespace(list=[]) %}
+    {% if config_notify_entity is mapping %}
+      {% if config_notify_entity.entity_id is defined and config_notify_entity.entity_id %}
+        {% set raw_items.list = raw_items.list + ([config_notify_entity.entity_id] if config_notify_entity.entity_id is string else config_notify_entity.entity_id) %}
+      {% endif %}
+      {% if config_notify_entity.device_id is defined and config_notify_entity.device_id %}
+        {% for notify_dev_id in ([config_notify_entity.device_id] if config_notify_entity.device_id is string else config_notify_entity.device_id) %}
+          {% set raw_items.list = raw_items.list + (device_entities(notify_dev_id) | select('match', '^notify\\.') | list) %}
+        {% endfor %}
+      {% endif %}
+      {% if config_notify_entity.area_id is defined and config_notify_entity.area_id %}
+        {% for notify_area_id in ([config_notify_entity.area_id] if config_notify_entity.area_id is string else config_notify_entity.area_id) %}
+          {% set raw_items.list = raw_items.list + (area_entities(notify_area_id) | select('match', '^notify\\.') | list) %}
+        {% endfor %}
+      {% endif %}
+      {% if config_notify_entity.floor_id is defined and config_notify_entity.floor_id %}
+        {% for notify_floor_id in ([config_notify_entity.floor_id] if config_notify_entity.floor_id is string else config_notify_entity.floor_id) %}
+          {% set raw_items.list = raw_items.list + (floor_entities(notify_floor_id) | select('match', '^notify\\.') | list) %}
+        {% endfor %}
+      {% endif %}
+      {% if config_notify_entity.label_id is defined and config_notify_entity.label_id %}
+        {% for notify_label_id in ([config_notify_entity.label_id] if config_notify_entity.label_id is string else config_notify_entity.label_id) %}
+          {% set label_notify = (label_entities(notify_label_id) + (label_devices(notify_label_id) | map('device_entities') | select('iterable') | sum(start=[]) | list) + (label_areas(notify_label_id) | map('area_entities') | select('iterable') | sum(start=[]) | list)) | select('match', '^notify\\.') | list %}
+          {% set raw_items.list = raw_items.list + label_notify %}
+        {% endfor %}
+      {% endif %}
+    {% elif config_notify_entity is list and config_notify_entity | count > 0 %}
+      {% set raw_items.list = config_notify_entity %}
+    {% elif config_notify_entity is string and config_notify_entity | trim != '' %}
+      {% set raw_items.list = [config_notify_entity] %}
+    {% endif %}
+
+    {% if raw_items.list | count == 0 %}
+      {% set mobile_notifiers = namespace(items=[]) %}
+      {% for notify_state in states.notify %}
+        {% set entry_id = config_entry_id(notify_state.entity_id) %}
+        {% set integration_domain = config_entry_attr(entry_id, 'domain') if entry_id else '' %}
+        {% if integration_domain == 'mobile_app' or notify_state.entity_id.startswith('notify.mobile_app_') %}
+          {% set mobile_notifiers.items = mobile_notifiers.items + [notify_state.entity_id] %}
+        {% endif %}
+      {% endfor %}
+      {% set raw_items.list = mobile_notifiers.items %}
+    {% endif %}
+
+    {% set action_list = namespace(items=[]) %}
+    {% for raw_target in raw_items.list | unique %}
+      {% set entity_clean = raw_target if raw_target.startswith('notify.') else ('notify.' ~ raw_target) %}
+      {% set entry_id = config_entry_id(entity_clean) %}
+      {% set integration_domain = config_entry_attr(entry_id, 'domain') if entry_id else '' %}
+      {% set object_id = entity_clean | replace('notify.', '') %}
+      {% if integration_domain == 'mobile_app' or object_id.startswith('mobile_app_') %}
+        {% set clean_object_id = object_id | replace('mobile_app_', '') %}
+        {% set action_name = 'notify.mobile_app_' ~ clean_object_id %}
+      {% else %}
+        {% set action_name = 'notify.' ~ object_id %}
+      {% endif %}
+      {% if action_name not in action_list.items %}
+        {% set action_list.items = action_list.items + [action_name] %}
+      {% endif %}
+    {% endfor %}
+    {{ action_list.items }}
+  target_device_id: >-
+    {% if trigger is defined and trigger is not none and trigger.platform == 'event' and trigger.event.data is defined and trigger.event.data.device_id is defined and trigger.event.data.device_id != '' %}
+      {{ trigger.event.data.device_id }}
+    {% elif trigger is defined and trigger is not none and trigger.device_id is defined and trigger.device_id != '' and (config_zwave_devices is not defined or config_zwave_devices | count == 0 or trigger.device_id in config_zwave_devices) %}
+      {{ trigger.device_id }}
+    {% elif config_zwave_devices is defined and config_zwave_devices is iterable and config_zwave_devices | count > 0 %}
+      {{ config_zwave_devices | first }}
+    {% else %}
+      ""
+    {% endif %}
+
+#-----------------------------------------------------------#
+#      Conditions
+#-----------------------------------------------------------#
+conditions:
+  - alias: "Logic: Accept system recovery triggers or verify device availability"
+    or:
+      - alias: "Verify: Triggered by system lifecycle or maintenance recovery"
+        condition: template
+        value_template: "{{ is_maintenance_trigger }}"
+      - alias: "Verify: Target device is ready and not locked by another overlay"
+        and:
+          - alias: "Verify: Target device matches configured filter"
+            condition: template
+            value_template: >-
+              {% set configured_devices = config_zwave_devices | default([], true) %}
+              {{ target_device_id != '' and (configured_devices | count == 0 or target_device_id in configured_devices or device_id(target_device_id) in configured_devices) }}
+          - alias: "Verify: Target device is not already locked by an active overlay"
+            condition: template
+            value_template: >-
+              {% if overlays_sensor_entity_id != '' and target_device_id != '' %}
+                {% set active_overlays = state_attr(overlays_sensor_entity_id, 'overlays') | default({}, true) %}
+                {% set active_overlays = active_overlays if active_overlays is mapping else {} %}
+                {{ target_device_id not in active_overlays }}
+              {% else %}
+                {{ true }}
+              {% endif %}
+          - alias: "Verify: Scheduled time trigger is enabled if fired by schedule"
+            condition: template
+            value_template: >-
+              {{ (trigger.id | default('')) != 'trigger_scheduled_time' or config_scheduled_time_enable }}
+          - alias: "Verify: Custom trigger is within active time window if enabled"
+            condition: template
+            value_template: >-
+              {% if (trigger.id | default('')) not in ['trigger_scheduled_time', 'trigger_overlay_activate'] and config_time_window_enable %}
+                {% set current_time = now().strftime('%H:%M:%S') %}
+                {{ current_time >= config_time_window_start and current_time <= config_time_window_end }}
+              {% else %}
+                {{ true }}
+              {% endif %}
+
+#-----------------------------------------------------------#
+#      Actions
+#-----------------------------------------------------------#
+actions:
+  - alias: "Log: Configure debug logging level"
+    action: logger.set_level
+    enabled: !input input_debug_enable
+    data: "{{ {'logic_group_matrix_overlay_dashboard.' ~ (this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default'): 'debug'} }}"
+
+  #--- System Recovery & Lifecycle Reset Branch ---#
+  - alias: "Logic: Handle Home Assistant startup, reload recovery, or cutoff reset"
+    if:
+      - alias: "Verify: Execution triggered by reload, startup, cutoff, or maintenance recovery"
+        condition: template
+        value_template: "{{ is_maintenance_trigger }}"
+    then:
+      - alias: "Repeat: Release any active overlay on configured controllers"
+        repeat:
+          for_each: >-
+            {{ config_zwave_devices if (config_zwave_devices is iterable and config_zwave_devices is not string) else ([config_zwave_devices] if (config_zwave_devices is string and config_zwave_devices != '') else []) }}
+          sequence:
+            - alias: "Overlay: Deactivate overlay if active (0-packet no-op when inactive)"
+              action: logic_group_matrix.deactivate_overlay
+              continue_on_error: true
+              data:
+                device_id: "{{ repeat.item }}"
+                restore_status_leds: true
+                fire_event: false
+
+      - alias: "Logic: Stop vehicle 1 if cancelled via event"
+        if:
+          - alias: "Verify: Cancelled via event for vehicle 1"
+            condition: template
+            value_template: >-
+              {{ is_climate_cancel_trigger and (trigger.id | default('')) == 'trigger_cancel_climate_event' and (trigger.event.data.cancelled_vehicle | default('', true)) in ['car_1', 'all', ''] }}
+        then: !input input_car_1_stop_action
+
+      - alias: "Logic: Stop vehicle 2 if cancelled via event"
+        if:
+          - alias: "Verify: Cancelled via event for vehicle 2"
+            condition: template
+            value_template: >-
+              {{ is_climate_cancel_trigger and (trigger.id | default('')) == 'trigger_cancel_climate_event' and (trigger.event.data.cancelled_vehicle | default('', true)) in ['car_2', 'all', ''] }}
+        then: !input input_car_2_stop_action
+
+      - alias: "Helper: Evaluate climate status helper cleanup on reload, cutoff, or vehicle status change"
+        if:
+          - alias: "Verify: Climate status helper is configured and not empty"
+            condition: template
+            value_template: >-
+              {{ (config_climate_status_helper | default('', true)) != '' and states(config_climate_status_helper) not in ['unknown', 'unavailable', ''] }}
+        then:
+          - alias: "Variables: Determine next climate status helper value"
+            variables:
+              current_status: "{{ states(config_climate_status_helper) }}"
+              current_time_text: "{{ now().strftime('%H:%M:%S') }}"
+              is_past_morning_window: >-
+                {{ current_time_text > '09:30:00' }}
+              car_1_is_home: >-
+                {% set tracker1 = config_car_1_tracker_entity | default('', true) %}
+                {{ tracker1 == '' or states(tracker1) == 'home' }}
+              car_2_is_home: >-
+                {% set tracker2 = config_car_2_tracker_entity | default('', true) %}
+                {{ tracker2 == '' or states(tracker2) == 'home' }}
+              car_1_climate_active: >-
+                {% set entity = config_car_1_climate_entity | default('', true) %}
+                {% if entity != '' %}
+                  {% set domain = entity.split('.')[0] %}
+                  {% set state = states(entity) %}
+                  {% if domain == 'climate' %}
+                    {{ state in ['heat_cool', 'heat', 'cool', 'auto', 'dry', 'fan_only'] or state_attr(entity, 'preset_mode') | default('off', true) | lower in ['on', 'keep', 'dog', 'camp', 'defrost'] }}
+                  {% elif domain in ['binary_sensor', 'switch'] %}
+                    {{ state == 'on' }}
+                  {% else %}
+                    {{ state not in ['off', 'idle', 'standby', 'unavailable', 'unknown', '0'] }}
+                  {% endif %}
+                {% else %}
+                  {{ false }}
+                {% endif %}
+              car_2_climate_active: >-
+                {% set entity = config_car_2_climate_entity | default('', true) %}
+                {% if entity != '' %}
+                  {% set domain = entity.split('.')[0] %}
+                  {% set state = states(entity) %}
+                  {% if domain == 'climate' %}
+                    {{ state in ['heat_cool', 'heat', 'cool', 'auto', 'dry', 'fan_only'] or state_attr(entity, 'preset_mode') | default('off', true) | lower in ['on', 'keep', 'dog', 'camp', 'defrost'] }}
+                  {% elif domain in ['binary_sensor', 'switch'] %}
+                    {{ state == 'on' }}
+                  {% else %}
+                    {{ state not in ['off', 'idle', 'standby', 'unavailable', 'unknown', '0'] }}
+                  {% endif %}
+                {% else %}
+                  {{ false }}
+                {% endif %}
+              is_past_start_time: >-
+                {{ current_time_text > (config_climate_start_time | default('07:10:00', true)) }}
+              is_car_1_event: >-
+                {{ (trigger is defined and trigger is not none and trigger.id | default('') in ['trigger_car_1_climate_off', 'trigger_car_1_departed']) or (trigger is defined and trigger is not none and trigger.id | default('') == 'trigger_cancel_climate_event' and (trigger.event.data.cancelled_vehicle | default('', true)) == 'car_1') }}
+              is_car_2_event: >-
+                {{ (trigger is defined and trigger is not none and trigger.id | default('') in ['trigger_car_2_climate_off', 'trigger_car_2_departed']) or (trigger is defined and trigger is not none and trigger.id | default('') == 'trigger_cancel_climate_event' and (trigger.event.data.cancelled_vehicle | default('', true)) == 'car_2') }}
+              next_status_value: >-
+                {% if is_past_morning_window or (trigger is defined and trigger is not none and trigger.id | default('') in ['trigger_cutoff_time', 'trigger_reset_climate_event']) or (trigger is defined and trigger is not none and trigger.id | default('') == 'trigger_cancel_climate_event' and (trigger.event.data.cancelled_vehicle | default('', true)) in ['all', 'both_cars', '']) %}
+                  ""
+                {% elif is_car_1_event and not is_car_2_event %}
+                  {{ 'car_2' if current_status == 'both_cars' else '' }}
+                {% elif is_car_2_event and not is_car_1_event %}
+                  {{ 'car_1' if current_status == 'both_cars' else '' }}
+                {% elif is_system_lifecycle_trigger %}
+                  {% if current_status == 'car_1' and (not car_1_is_home or ((config_car_1_climate_entity | default('', true)) != '' and not car_1_climate_active and is_past_start_time)) %}
+                    ""
+                  {% elif current_status == 'car_2' and (not car_2_is_home or ((config_car_2_climate_entity | default('', true)) != '' and not car_2_climate_active and is_past_start_time)) %}
+                    ""
+                  {% elif current_status == 'both_cars' %}
+                    {% set car_1_bad = not car_1_is_home or ((config_car_1_climate_entity | default('', true)) != '' and not car_1_climate_active and is_past_start_time) %}
+                    {% set car_2_bad = not car_2_is_home or ((config_car_2_climate_entity | default('', true)) != '' and not car_2_climate_active and is_past_start_time) %}
+                    {% if car_1_bad and car_2_bad %}
+                      ""
+                    {% elif car_1_bad %}
+                      car_2
+                    {% elif car_2_bad %}
+                      car_1
+                    {% else %}
+                      both_cars
+                    {% endif %}
+                  {% else %}
+                    {{ current_status }}
+                  {% endif %}
+                {% else %}
+                  {{ current_status }}
+                {% endif %}
+
+          - alias: "Helper: Update climate status helper if changed"
+            if:
+              - alias: "Verify: Helper value will change"
+                condition: template
+                value_template: "{{ next_status_value != current_status }}"
+            then:
+              - alias: "Helper: Set updated climate status helper value"
+                action: input_text.set_value
+                target:
+                  entity_id: "{{ config_climate_status_helper }}"
+                data:
+                  value: "{{ next_status_value }}"
+              - alias: "Event: Signal status LEDs of updated vehicle status"
+                event: logic_group_matrix_overlay
+                event_data:
+                  action: deactivate
+                  overlay_type: !input input_overlay_type
+                  device_id: "{{ target_device_id }}"
+
+      - alias: "Stop: Conclude lifecycle recovery execution"
+        stop: "System recovery and lifecycle reset completed" 
+  #--- Action Variables ---#
+  - alias: "Variables: Resolve color presets, button mappings, and initial state"
+    variables:
+      debug_logger: "logic_group_matrix_overlay_dashboard.{{ this.entity_id.split('.')[1] if this is not none and this.entity_id is defined else 'default' }}"
+      configured_button_roles:
+        "1": "{{ config_button_1_role }}"
+        "2": "{{ config_button_2_role }}"
+        "3": "{{ config_button_3_role }}"
+        "4": "{{ config_button_4_role }}"
+      has_car_buttons: >-
+        {% set roles = [config_button_1_role, config_button_2_role, config_button_3_role, config_button_4_role] %}
+        {{ 'car_1' in roles or 'car_2' in roles or 'both_cars' in roles }}
+      has_weather_buttons: >-
+        {% set roles = [config_button_1_role, config_button_2_role, config_button_3_role, config_button_4_role] %}
+        {{ 'weather_rain' in roles or 'weather_temperature' in roles or 'weather_wind' in roles or 'weather_condition' in roles }}
+      resolved_rain_heavy_color: >-
+        {% if config_weather_rain_heavy_color is mapping and config_weather_rain_heavy_color.active_choice is defined %}
+          {{ config_weather_rain_heavy_color.Preset if config_weather_rain_heavy_color.active_choice == 'Preset' else config_weather_rain_heavy_color.RGB }}
+        {% else %}
+          {{ config_weather_rain_heavy_color | default('blue') }}
+        {% endif %}
+      resolved_rain_high_color: >-
+        {% if config_weather_rain_high_color is mapping and config_weather_rain_high_color.active_choice is defined %}
+          {{ config_weather_rain_high_color.Preset if config_weather_rain_high_color.active_choice == 'Preset' else config_weather_rain_high_color.RGB }}
+        {% else %}
+          {{ config_weather_rain_high_color | default('blue') }}
+        {% endif %}
+      resolved_rain_shower_color: >-
+        {% if config_weather_rain_shower_color is mapping and config_weather_rain_shower_color.active_choice is defined %}
+          {{ config_weather_rain_shower_color.Preset if config_weather_rain_shower_color.active_choice == 'Preset' else config_weather_rain_shower_color.RGB }}
+        {% else %}
+          {{ config_weather_rain_shower_color | default('cyan') }}
+        {% endif %}
+      resolved_rain_dry_color: >-
+        {% if config_weather_rain_dry_color is mapping and config_weather_rain_dry_color.active_choice is defined %}
+          {{ config_weather_rain_dry_color.Preset if config_weather_rain_dry_color.active_choice == 'Preset' else config_weather_rain_dry_color.RGB }}
+        {% else %}
+          {{ config_weather_rain_dry_color | default('off') }}
+        {% endif %}
+      resolved_temp_freezing_color: >-
+        {% if config_weather_temp_freezing_color is mapping and config_weather_temp_freezing_color.active_choice is defined %}
+          {{ config_weather_temp_freezing_color.Preset if config_weather_temp_freezing_color.active_choice == 'Preset' else config_weather_temp_freezing_color.RGB }}
+        {% else %}
+          {{ config_weather_temp_freezing_color | default('magenta') }}
+        {% endif %}
+      resolved_temp_cold_color: >-
+        {% if config_weather_temp_cold_color is mapping and config_weather_temp_cold_color.active_choice is defined %}
+          {{ config_weather_temp_cold_color.Preset if config_weather_temp_cold_color.active_choice == 'Preset' else config_weather_temp_cold_color.RGB }}
+        {% else %}
+          {{ config_weather_temp_cold_color | default('blue') }}
+        {% endif %}
+      resolved_temp_mild_color: >-
+        {% if config_weather_temp_mild_color is mapping and config_weather_temp_mild_color.active_choice is defined %}
+          {{ config_weather_temp_mild_color.Preset if config_weather_temp_mild_color.active_choice == 'Preset' else config_weather_temp_mild_color.RGB }}
+        {% else %}
+          {{ config_weather_temp_mild_color | default('white') }}
+        {% endif %}
+      resolved_temp_warm_color: >-
+        {% if config_weather_temp_warm_color is mapping and config_weather_temp_warm_color.active_choice is defined %}
+          {{ config_weather_temp_warm_color.Preset if config_weather_temp_warm_color.active_choice == 'Preset' else config_weather_temp_warm_color.RGB }}
+        {% else %}
+          {{ config_weather_temp_warm_color | default('orange') }}
+        {% endif %}
+      resolved_wind_calm_color: >-
+        {% if config_weather_wind_calm_color is mapping and config_weather_wind_calm_color.active_choice is defined %}
+          {{ config_weather_wind_calm_color.Preset if config_weather_wind_calm_color.active_choice == 'Preset' else config_weather_wind_calm_color.RGB }}
+        {% else %}
+          {{ config_weather_wind_calm_color | default('off') }}
+        {% endif %}
+      resolved_wind_fresh_color: >-
+        {% if config_weather_wind_fresh_color is mapping and config_weather_wind_fresh_color.active_choice is defined %}
+          {{ config_weather_wind_fresh_color.Preset if config_weather_wind_fresh_color.active_choice == 'Preset' else config_weather_wind_fresh_color.RGB }}
+        {% else %}
+          {{ config_weather_wind_fresh_color | default('yellow') }}
+        {% endif %}
+      resolved_wind_gale_color: >-
+        {% if config_weather_wind_gale_color is mapping and config_weather_wind_gale_color.active_choice is defined %}
+          {{ config_weather_wind_gale_color.Preset if config_weather_wind_gale_color.active_choice == 'Preset' else config_weather_wind_gale_color.RGB }}
+        {% else %}
+          {{ config_weather_wind_gale_color | default('orange') }}
+        {% endif %}
+      resolved_condition_sunny_color: >-
+        {% if config_weather_condition_sunny_color is mapping and config_weather_condition_sunny_color.active_choice is defined %}
+          {{ config_weather_condition_sunny_color.Preset if config_weather_condition_sunny_color.active_choice == 'Preset' else config_weather_condition_sunny_color.RGB }}
+        {% else %}
+          {{ config_weather_condition_sunny_color | default('yellow') }}
+        {% endif %}
+      resolved_condition_cloudy_color: >-
+        {% if config_weather_condition_cloudy_color is mapping and config_weather_condition_cloudy_color.active_choice is defined %}
+          {{ config_weather_condition_cloudy_color.Preset if config_weather_condition_cloudy_color.active_choice == 'Preset' else config_weather_condition_cloudy_color.RGB }}
+        {% else %}
+          {{ config_weather_condition_cloudy_color | default('white') }}
+        {% endif %}
+      resolved_condition_fog_color: >-
+        {% if config_weather_condition_fog_color is mapping and config_weather_condition_fog_color.active_choice is defined %}
+          {{ config_weather_condition_fog_color.Preset if config_weather_condition_fog_color.active_choice == 'Preset' else config_weather_condition_fog_color.RGB }}
+        {% else %}
+          {{ config_weather_condition_fog_color | default('cyan') }}
+        {% endif %}
+      resolved_condition_storm_color: >-
+        {% if config_weather_condition_storm_color is mapping and config_weather_condition_storm_color.active_choice is defined %}
+          {{ config_weather_condition_storm_color.Preset if config_weather_condition_storm_color.active_choice == 'Preset' else config_weather_condition_storm_color.RGB }}
+        {% else %}
+          {{ config_weather_condition_storm_color | default('magenta') }}
+        {% endif %}
+      resolved_car_1_color: >-
+        {% if config_car_1_color is mapping and config_car_1_color.active_choice is defined %}
+          {{ config_car_1_color.Preset if config_car_1_color.active_choice == 'Preset' else config_car_1_color.RGB }}
+        {% else %}
+          {{ config_car_1_color | default('white') }}
+        {% endif %}
+      resolved_car_2_color: >-
+        {% if config_car_2_color is mapping and config_car_2_color.active_choice is defined %}
+          {{ config_car_2_color.Preset if config_car_2_color.active_choice == 'Preset' else config_car_2_color.RGB }}
+        {% else %}
+          {{ config_car_2_color | default('yellow') }}
+        {% endif %}
+      resolved_both_cars_color: >-
+        {% if config_both_cars_color is mapping and config_both_cars_color.active_choice is defined %}
+          {{ config_both_cars_color.Preset if config_both_cars_color.active_choice == 'Preset' else config_both_cars_color.RGB }}
+        {% else %}
+          {{ config_both_cars_color | default('green') }}
+        {% endif %}
+      resolved_dismiss_color: >-
+        {% if config_dismiss_button_color is mapping and config_dismiss_button_color.active_choice is defined %}
+          {{ config_dismiss_button_color.Preset if config_dismiss_button_color.active_choice == 'Preset' else config_dismiss_button_color.RGB }}
+        {% else %}
+          {{ config_dismiss_button_color | default('red') }}
+        {% endif %}
+
+  #--- Phase 1: Schedule and Calendar Evaluation ---#
+  - alias: "Calendar: Fetch calendar events if schedule mode is calendar workdays"
+    if:
+      - alias: "Verify: Schedule mode requires calendar check and car buttons exist"
+        condition: template
+        value_template: "{{ has_car_buttons and config_schedule_mode == 'calendar_workdays' }}"
+    then:
+      - alias: "Calendar: Fetch upcoming events from work calendar"
+        action: calendar.get_events
+        target:
+          entity_id: "{{ config_calendar_entity }}"
+        data:
+          duration:
+            hours: 18
+        response_variable: calendar_events_response
+
+  - alias: "Variables: Resolve car climate day and operating mode"
+    variables:
+      is_car_climate_day: >-
+        {% if not has_car_buttons %}
+          {{ false }}
+        {% elif trigger is defined and trigger.id != 'trigger_scheduled_time' and (trigger.id | default('')) != '' %}
+          {{ true }}
+        {% elif config_schedule_mode == 'every_day' %}
+          {{ true }}
+        {% elif config_schedule_mode == 'weekdays' %}
+          {{ now().weekday() < 5 }}
+        {% elif config_schedule_mode == 'calendar_workdays' %}
+          {% set calendar_id = config_calendar_entity %}
+          {% set events = calendar_events_response[calendar_id]['events'] | default([]) if calendar_events_response is defined and calendar_events_response is mapping and calendar_id in calendar_events_response else [] %}
+          {% set keyword = config_calendar_keyword | lower %}
+          {% set matching_events = namespace(found=false) %}
+          {% for event_item in events %}
+            {% if keyword in (event_item.summary | default('') | lower) %}
+              {% set matching_events.found = true %}
+            {% endif %}
+          {% endfor %}
+          {{ matching_events.found }}
+        {% else %}
+          {{ false }}
+        {% endif %}
+      is_weather_only_active: "{{ (not is_car_climate_day) and (config_weather_display_on_non_car_days or not has_car_buttons) and has_weather_buttons }}"
+
+  - alias: "Logic: Verify today is eligible for display"
+    condition: template
+    value_template: "{{ is_car_climate_day or is_weather_only_active }}"
+
+  #--- Phase 2: Weather Forecast and Vehicle Tracker Evaluation ---#
+  - alias: "Tracker: Refresh vehicle location trackers"
+    if:
+      - alias: "Verify: Car climate active and vehicle buttons exist"
+        condition: template
+        value_template: "{{ is_car_climate_day and has_car_buttons }}"
+    then:
+      - alias: "Parallel: Update vehicle trackers"
+        parallel:
+          - alias: "Tracker: Refresh vehicle 1 tracker"
+            if:
+              - alias: "Verify: Vehicle 1 tracker is configured"
+                condition: template
+                value_template: "{{ (config_car_1_tracker_entity | default('', true)) != '' }}"
+            then:
+              - alias: "Action: Update vehicle 1 entity"
+                action: homeassistant.update_entity
+                data:
+                  entity_id: "{{ config_car_1_tracker_entity }}"
+                continue_on_error: true
+          - alias: "Tracker: Refresh vehicle 2 tracker"
+            if:
+              - alias: "Verify: Vehicle 2 tracker is configured"
+                condition: template
+                value_template: "{{ (config_car_2_tracker_entity | default('', true)) != '' }}"
+            then:
+              - alias: "Action: Update vehicle 2 entity"
+                action: homeassistant.update_entity
+                data:
+                  entity_id: "{{ config_car_2_tracker_entity }}"
+                continue_on_error: true
+
+  - alias: "Weather: Fetch hourly forecasts from weather entity"
+    if:
+      - alias: "Verify: Weather indicators or weather notifications are used"
+        condition: template
+        value_template: "{{ has_weather_buttons or config_enable_notification }}"
+    then:
+      - alias: "Weather: Fetch hourly forecasts"
+        action: weather.get_forecasts
+        continue_on_error: true
+        target:
+          entity_id: "{{ config_weather_entity }}"
+        data:
+          type: hourly
+        response_variable: weather_forecast_response
+
+  - alias: "Variables: Calculate daytime weather metrics and cabin target temperatures"
+    variables:
+      weather_id: "{{ config_weather_entity }}"
+      hourly_forecasts: "{{ weather_forecast_response[weather_id]['forecast'] | default([]) if weather_forecast_response is defined and weather_forecast_response is mapping and weather_id in weather_forecast_response else [] }}"
+      daytime_hours: "{{ hourly_forecasts[:(config_forecast_hours | int(10))] }}"
+      outdoor_current_temperature: >-
+        {% if (config_weather_temperature_entity | default('', true)) != '' %}
+          {% if config_weather_temperature_entity.startswith('weather.') %}
+            {{ state_attr(config_weather_temperature_entity, 'temperature') | default(15) | float(15) }}
+          {% else %}
+            {{ states(config_weather_temperature_entity) | default(15) | float(15) }}
+          {% endif %}
+        {% else %}
+          {{ state_attr(weather_id, 'temperature') | default(15) | float(15) }}
+        {% endif %}
+      maximum_day_rain_probability: "{{ (daytime_hours | map(attribute='precipitation_probability') | map('float', 0) | list | max) if (daytime_hours | count > 0) else 0 }}"
+      total_day_precipitation_mm: "{{ (daytime_hours | map(attribute='precipitation') | map('float', 0) | sum) if (daytime_hours | count > 0) else 0 }}"
+      maximum_wind_speed_kmh: "{{ (daytime_hours | map(attribute='wind_speed') | map('float', 0) | list | max) if (daytime_hours | count > 0) else 0 }}"
+      maximum_wind_gust_kmh: "{{ (daytime_hours | map(attribute='wind_gust_speed') | map('float', 0) | list | max) if (daytime_hours | count > 0) else 0 }}"
+      daytime_weather_conditions: "{{ daytime_hours | map(attribute='condition') | list }}"
+      is_heavy_rain: >-
+        {% set heavy_conditions = ['pouring', 'snowy-rainy', 'hail'] %}
+        {% set has_heavy_condition = namespace(found=false) %}
+        {% for condition_item in daytime_weather_conditions %}
+          {% if condition_item in heavy_conditions %}
+            {% set has_heavy_condition.found = true %}
+          {% endif %}
+        {% endfor %}
+        {{ total_day_precipitation_mm >= 5.0 or has_heavy_condition.found }}
+      is_day_rainy: >-
+        {% set rain_keywords = ['rainy', 'pouring', 'snowy-rainy', 'hail'] %}
+        {% set has_rain_condition = namespace(found=false) %}
+        {% for condition_item in daytime_weather_conditions %}
+          {% if condition_item in rain_keywords %}
+            {% set has_rain_condition.found = true %}
+          {% endif %}
+        {% endfor %}
+        {{ maximum_day_rain_probability >= config_weather_rain_threshold or total_day_precipitation_mm >= (config_weather_rain_accumulation_threshold | float(1.0)) or has_rain_condition.found }}
+      is_day_showery: "{{ maximum_day_rain_probability >= 20 or total_day_precipitation_mm > 0.1 }}"
+      rain_led_config: >-
+        {% if is_heavy_rain %}
+          {{ {"color": resolved_rain_heavy_color, "blink": config_weather_rain_heavy_blink} }}
+        {% elif is_day_rainy %}
+          {{ resolved_rain_high_color }}
+        {% elif is_day_showery %}
+          {{ resolved_rain_shower_color }}
+        {% else %}
+          {{ resolved_rain_dry_color }}
+        {% endif %}
+      temp_led_config: >-
+        {% if outdoor_current_temperature < (config_weather_temp_freezing_threshold | float(0.0)) %}
+          {{ resolved_temp_freezing_color }}
+        {% elif outdoor_current_temperature < (config_weather_temp_cold_threshold | float(14.0)) %}
+          {{ resolved_temp_cold_color }}
+        {% elif outdoor_current_temperature < (config_weather_temp_warm_threshold | float(22.0)) %}
+          {{ resolved_temp_mild_color }}
+        {% else %}
+          {{ resolved_temp_warm_color }}
+        {% endif %}
+      wind_led_config: >-
+        {% if maximum_wind_speed_kmh >= (config_weather_wind_gale_threshold | float(45.0)) or maximum_wind_gust_kmh >= 60.0 %}
+          {{ {"color": resolved_wind_gale_color, "blink": config_weather_wind_gale_blink} }}
+        {% elif maximum_wind_speed_kmh >= (config_weather_wind_fresh_threshold | float(25.0)) or maximum_wind_gust_kmh >= 38.0 %}
+          {{ resolved_wind_fresh_color }}
+        {% else %}
+          {{ resolved_wind_calm_color }}
+        {% endif %}
+      condition_led_config: >-
+        {% set is_thunderstorm = 'lightning' in daytime_weather_conditions or 'lightning-rainy' in daytime_weather_conditions %}
+        {% set is_foggy = 'fog' in daytime_weather_conditions %}
+        {% set is_sunny = 'sunny' in daytime_weather_conditions or 'clear-night' in daytime_weather_conditions %}
+        {% if is_thunderstorm %}
+          {{ {"color": resolved_condition_storm_color, "blink": config_weather_condition_storm_blink} }}
+        {% elif is_foggy %}
+          {{ resolved_condition_fog_color }}
+        {% elif is_sunny %}
+          {{ resolved_condition_sunny_color }}
+        {% else %}
+          {{ resolved_condition_cloudy_color }}
+        {% endif %}
+      target_cabin_temperature: >-
+        {% if outdoor_current_temperature < (config_weather_temp_cold_threshold | float(14.0)) %}
+          {{ config_cabin_temp_cold }}
+        {% elif outdoor_current_temperature <= (config_weather_temp_warm_threshold | float(22.0)) %}
+          {{ config_cabin_temp_mild }}
+        {% else %}
+          {{ config_cabin_temp_warm }}
+        {% endif %}
+      is_car_1_home: >-
+        {% if not config_car_1_enable %}
+          {{ false }}
+        {% elif (config_car_1_tracker_entity | default('', true)) != '' %}
+          {{ is_state(config_car_1_tracker_entity, 'home') or is_state(config_car_1_tracker_entity, 'on') }}
+        {% else %}
+          {{ true }}
+        {% endif %}
+      is_car_2_home: >-
+        {% if not config_car_2_enable %}
+          {{ false }}
+        {% elif (config_car_2_tracker_entity | default('', true)) != '' %}
+          {{ is_state(config_car_2_tracker_entity, 'home') or is_state(config_car_2_tracker_entity, 'on') }}
+        {% else %}
+          {{ true }}
+        {% endif %}
+      is_both_cars_home: "{{ is_car_1_home and is_car_2_home }}"
+      is_any_car_home: "{{ is_car_1_home or is_car_2_home }}"
+
+  #--- Phase 3: Button LED Configuration and Registry Locking ---#
+  - alias: "Variables: Resolve active button slots and hardware LED configuration"
+    variables:
+      active_overlay_buttons: >-
+        {% set locked_buttons = namespace(list=[]) %}
+        {% for button_number in ['1', '2', '3', '4'] %}
+          {% set role = configured_button_roles[button_number] %}
+          {% if role != 'disabled' %}
+            {% if is_car_climate_day %}
+              {% set locked_buttons.list = locked_buttons.list + [button_number] %}
+            {% elif role in ['weather_rain', 'weather_temperature', 'weather_wind', 'weather_condition'] %}
+              {% set locked_buttons.list = locked_buttons.list + [button_number] %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+        {{ locked_buttons.list }}
+      hardware_led_configuration: >-
+        {% set button_dict = namespace(data={}) %}
+        {% for button_number in ['1', '2', '3', '4'] %}
+          {% set role = configured_button_roles[button_number] %}
+          {% if role == 'weather_rain' %}
+            {% set button_dict.data = dict(button_dict.data, **{button_number: rain_led_config}) %}
+          {% elif role == 'weather_temperature' %}
+            {% set button_dict.data = dict(button_dict.data, **{button_number: temp_led_config}) %}
+          {% elif role == 'weather_wind' %}
+            {% set button_dict.data = dict(button_dict.data, **{button_number: wind_led_config}) %}
+          {% elif role == 'weather_condition' %}
+            {% set button_dict.data = dict(button_dict.data, **{button_number: condition_led_config}) %}
+          {% elif role == 'car_1' and is_car_climate_day %}
+            {% if is_car_1_home %}
+              {% set button_dict.data = dict(button_dict.data, **{button_number: {"color": resolved_car_1_color, "blink": config_car_1_blink}}) %}
+            {% else %}
+              {% set button_dict.data = dict(button_dict.data, **{button_number: {"color": "off", "blink": false}}) %}
+            {% endif %}
+          {% elif role == 'car_2' and is_car_climate_day %}
+            {% if is_car_2_home %}
+              {% set button_dict.data = dict(button_dict.data, **{button_number: {"color": resolved_car_2_color, "blink": config_car_2_blink}}) %}
+            {% else %}
+              {% set button_dict.data = dict(button_dict.data, **{button_number: {"color": "off", "blink": false}}) %}
+            {% endif %}
+          {% elif role == 'both_cars' and is_car_climate_day %}
+            {% if is_both_cars_home %}
+              {% set button_dict.data = dict(button_dict.data, **{button_number: {"color": resolved_both_cars_color, "blink": config_both_cars_blink}}) %}
+            {% else %}
+              {% set button_dict.data = dict(button_dict.data, **{button_number: {"color": "off", "blink": false}}) %}
+            {% endif %}
+          {% elif role == 'dismiss' and is_car_climate_day %}
+            {% set button_dict.data = dict(button_dict.data, **{button_number: resolved_dismiss_color}) %}
+          {% endif %}
+        {% endfor %}
+        {{ button_dict.data }}
+
+  - alias: "Overlay: Atomically lock active buttons and illuminate dashboard LEDs"
+    action: logic_group_matrix.activate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      overlay_type: "{{ config_overlay_type }}"
+      active_buttons: "{{ active_overlay_buttons }}"
+      brightness: "{{ config_overlay_brightness }}"
+      leds: "{{ hardware_led_configuration }}"
+      failsafe_timeout: 2400
+      fire_event: false
+
+  #--- Phase 4: Dispatch Mobile Push Notification ---#
+  - alias: "Notification: Send car climate prompt to mobile device"
+    if:
+      - alias: "Verify: Car climate active, notification enabled, car home, and criteria met"
+        condition: template
+        value_template: >-
+          {% set trigger_criteria_met = false %}
+          {% if config_notification_trigger_mode == 'always' %}
+            {% set trigger_criteria_met = true %}
+          {% elif config_notification_trigger_mode == 'custom_and_schedule' %}
+            {% set trigger_criteria_met = (trigger is defined and trigger is not none and (trigger.id | default('')) != 'trigger_overlay_activate') %}
+          {% elif config_notification_trigger_mode == 'schedule' %}
+            {% set trigger_criteria_met = (trigger is defined and trigger is not none and (trigger.id | default('')) == 'trigger_scheduled_time') %}
+          {% endif %}
+          {{ is_car_climate_day and config_enable_notification and is_any_car_home and trigger_criteria_met }}
+    then:
+      - alias: "Variables: Build actionable push notification payload"
+        variables:
+          notification_message: >-
+            {% if (config_notification_custom_message | default('', true)) != '' %}
+              {{ config_notification_custom_message }}
+            {% else %}
+              Good morning. Outdoor temperature: {{ outdoor_current_temperature }}°C. {{ 'Rain expected today.' if is_day_rainy else 'Dry weather expected today.' }}
+              Select vehicle to precondition (starts at {{ config_climate_start_time[:5] }}):
+            {% endif %}
+          notification_actions: >-
+            {% set actions = [] %}
+            {% if config_car_1_enable and is_car_1_home and config_car_2_enable and is_car_2_home and config_notification_allow_both_cars %}
+              {% set actions = [
+                {
+                  "action": "START_CAR_1_MORNING",
+                  "title": config_car_1_name ~ " (" ~ target_cabin_temperature ~ "°C)"
+                },
+                {
+                  "action": "START_CAR_2_MORNING",
+                  "title": config_car_2_name ~ " (" ~ target_cabin_temperature ~ "°C)"
+                },
+                {
+                  "action": "START_BOTH_CARS_MORNING",
+                  "title": (config_notification_both_cars_label | default('Both vehicles', true)) ~ " (" ~ target_cabin_temperature ~ "°C)"
+                }
+              ] %}
+            {% else %}
+              {% if config_car_1_enable and is_car_1_home %}
+                {% set actions = actions + [{
+                  "action": "START_CAR_1_MORNING",
+                  "title": config_car_1_name ~ " (" ~ target_cabin_temperature ~ "°C)"
+                }] %}
+              {% endif %}
+              {% if config_car_2_enable and is_car_2_home %}
+                {% set actions = actions + [{
+                  "action": "START_CAR_2_MORNING",
+                  "title": config_car_2_name ~ " (" ~ target_cabin_temperature ~ "°C)"
+                }] %}
+              {% endif %}
+              {% set actions = actions + [{
+                "action": "DISMISS_CLIMATE_MORNING",
+                "title": config_notification_dismiss_label | default('No climate', true)
+              }] %}
+            {% endif %}
+            {{ actions }}
+          notification_data_payload: >-
+            {% set payload = namespace(dict={
+              'channel': 'presence',
+              'tag': config_notification_tag,
+              'ttl': 0,
+              'priority': 'high',
+              'importance': 'high',
+              'actions': notification_actions
+            }) %}
+            {% if config_notification_critical | bool(true) %}
+              {% set payload.dict = dict(payload.dict, push={'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}, 'interruption-level': 'critical'}) %}
+            {% else %}
+              {% set payload.dict = dict(payload.dict, push={'interruption-level': 'time-sensitive'}) %}
+            {% endif %}
+            {{ payload.dict }}
+
+      - alias: "Notification: Dispatch actionable push notification to all resolved targets"
+        repeat:
+          for_each: "{{ resolved_notify_actions }}"
+          sequence:
+            - alias: "Notification: Send push notification to target device"
+              action: "{{ repeat.item }}"
+              continue_on_error: true
+              data:
+                title: "{{ config_notification_title }}"
+                message: "{{ notification_message }}"
+                data: "{{ notification_data_payload }}"
+
+  #--- Phase 5: Await User Selection, Dismissal, or Timeout ---#
+  - alias: "Repeat: Await valid selection, dismissal, or timeout"
+    repeat:
+      sequence:
+        - alias: "Wait: Await button press, mobile app action, cancel, or timeout"
+          wait_for_trigger:
+            - alias: "Event: Wall controller button pressed"
+              trigger: event
+              event_type: zwave_js_value_notification
+              event_data:
+                device_id: "{{ target_device_id }}"
+                command_class: 91
+              id: trigger_wall_controller
+            - alias: "Event: Mobile app action Car 1"
+              trigger: event
+              event_type: mobile_app_notification_action
+              event_data:
+                action: "START_CAR_1_MORNING"
+              id: trigger_mobile_car_1
+            - alias: "Event: Mobile app action Car 2"
+              trigger: event
+              event_type: mobile_app_notification_action
+              event_data:
+                action: "START_CAR_2_MORNING"
+              id: trigger_mobile_car_2
+            - alias: "Event: Mobile app action Both Cars"
+              trigger: event
+              event_type: mobile_app_notification_action
+              event_data:
+                action: "START_BOTH_CARS_MORNING"
+              id: trigger_mobile_both_cars
+            - alias: "Event: Mobile app action Dismiss"
+              trigger: event
+              event_type: mobile_app_notification_action
+              event_data:
+                action: "DISMISS_CLIMATE_MORNING"
+              id: trigger_mobile_dismiss
+            - alias: "Event: Mobile app notification cleared"
+              trigger: event
+              event_type: mobile_app_notification_cleared
+              event_data:
+                tag: "{{ config_notification_tag }}"
+              id: trigger_mobile_cleared
+            - alias: "Event: Overlay deactivate event received"
+              trigger: event
+              event_type: logic_group_matrix_overlay
+              event_data:
+                action: deactivate
+                device_id: "{{ target_device_id }}"
+              id: trigger_overlay_cancelled
+          timeout:
+            seconds: >-
+              {% if not config_dismiss_timeout_enable %}
+                86400
+              {% elif trigger is defined and trigger is not none and (trigger.id | default('')) == 'trigger_scheduled_time' %}
+                {{ (config_active_duration_minutes | float(30)) * 60 }}
+              {% else %}
+                {{ config_manual_duration_seconds | float(60) }}
+              {% endif %}
+          continue_on_timeout: true
+      until:
+        - alias: "Verify: Selection was made, dismissed, cancelled, or timed out"
+          condition: template
+          value_template: >-
+            {% if not wait.completed or repeat.index >= 10 %}
+              {{ true }}
+            {% elif wait.trigger.id != 'trigger_wall_controller' %}
+              {{ true }}
+            {% else %}
+              {% set pressed_key = ((wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0)) | string %}
+              {% set pressed_role = configured_button_roles.get(pressed_key, 'disabled') %}
+              {% set raw_event_value = wait.trigger.event.data.value | default('') %}
+              {% set is_double_press = raw_event_value in ['KeyPressed2x', 3, '3'] %}
+              {% set is_hold_press = raw_event_value in ['KeyHeldDown', 2, '2'] %}
+              {% if pressed_role == 'car_1' and is_car_climate_day and config_car_1_enable and is_car_1_home %}
+                {{ true }}
+              {% elif pressed_role == 'car_2' and is_car_climate_day and config_car_2_enable and is_car_2_home %}
+                {{ true }}
+              {% elif pressed_role == 'both_cars' and is_car_climate_day and is_any_car_home %}
+                {{ true }}
+              {% elif pressed_role == 'dismiss' %}
+                {{ true }}
+              {% elif pressed_role in ['weather_rain', 'weather_temperature', 'weather_wind', 'weather_condition'] and config_weather_buttons_dismiss %}
+                {{ true }}
+              {% elif config_dismiss_manual_enable and (config_dismiss_buttons | count == 0 or pressed_key in (config_dismiss_buttons | map('string') | list)) and ((is_hold_press and config_dismiss_gestures in ['hold', 'both']) or (is_double_press and config_dismiss_gestures in ['double_press', 'both'])) %}
+                {{ true }}
+              {% else %}
+                {{ false }}
+              {% endif %}
+            {% endif %}
+
+  #--- Phase 6: Selection Resolution and Feedback ---#
+  - alias: "Variables: Resolve selection outcome"
+    variables:
+      pressed_button_number: >-
+        {% if wait.completed and wait.trigger.id == 'trigger_wall_controller' %}
+          {{ (wait.trigger.event.data.property_key | default(wait.trigger.event.data.property_key_name) | default(0)) | int(0) }}
+        {% else %}
+          0
+        {% endif %}
+      pressed_event_value: >-
+        {% if wait.completed and wait.trigger.id == 'trigger_wall_controller' %}
+          {{ wait.trigger.event.data.value | default('') }}
+        {% else %}
+          ""
+        {% endif %}
+      pressed_button_role: "{{ configured_button_roles.get(pressed_button_number | string, 'disabled') }}"
+      is_double_tap: "{{ pressed_event_value in ['KeyPressed2x', 3, '3'] }}"
+      is_hold_press: "{{ pressed_event_value in ['KeyHeldDown', 2, '2'] }}"
+      is_immediate_press: >-
+        {% if is_hold_press and config_allow_hold_immediate_climate %}
+          {{ true }}
+        {% elif trigger is defined and trigger is not none and (trigger.id | default('')) != 'trigger_scheduled_time' and config_manual_trigger_immediate_climate %}
+          {{ true }}
+        {% else %}
+          {{ false }}
+        {% endif %}
+      chosen_vehicle: >-
+        {% if wait.completed %}
+          {% if wait.trigger.id == 'trigger_mobile_both_cars' %}
+            both_cars
+          {% elif wait.trigger.id == 'trigger_mobile_car_1' and is_car_1_home %}
+            car_1
+          {% elif wait.trigger.id == 'trigger_mobile_car_2' and is_car_2_home %}
+            car_2
+          {% elif wait.trigger.id == 'trigger_wall_controller' %}
+            {% if is_double_tap and config_allow_double_press_both_cars and is_both_cars_home and pressed_button_role in ['car_1', 'car_2'] %}
+              both_cars
+            {% elif pressed_button_role == 'both_cars' and is_any_car_home %}
+              both_cars
+            {% elif pressed_button_role == 'car_1' and config_car_1_enable and is_car_1_home %}
+              car_1
+            {% elif pressed_button_role == 'car_2' and config_car_2_enable and is_car_2_home %}
+              car_2
+            {% else %}
+              none
+            {% endif %}
+          {% else %}
+            none
+          {% endif %}
+        {% else %}
+          none
+        {% endif %}
+      is_manual_dismiss: >-
+        {% if not wait.completed %}
+          {{ false }}
+        {% elif chosen_vehicle in ['car_1', 'car_2', 'both_cars'] %}
+          {{ false }}
+        {% else %}
+          {{ true }}
+        {% endif %}
+
+  #--- Phase 7: Visual Feedback ---#
+  - alias: "LED: Provide visual confirmation for chosen vehicle(s)"
+    if:
+      - alias: "Verify: One or both vehicles were selected"
+        condition: template
+        value_template: "{{ chosen_vehicle in ['car_1', 'car_2', 'both_cars'] }}"
+    then:
+      - alias: "Overlay: Set chosen vehicle button(s) to solid confirmation green"
+        action: logic_group_matrix.update_overlay
+        continue_on_error: true
+        data:
+          device_id: "{{ target_device_id }}"
+          brightness: "{{ config_overlay_brightness }}"
+          leds: >-
+            {% set confirmation_map = namespace(data={}) %}
+            {% for button_key in active_overlay_buttons %}
+              {% set role = configured_button_roles.get(button_key, 'disabled') %}
+              {% if (chosen_vehicle == 'both_cars' and (role in ['car_1', 'car_2', 'both_cars'])) or (chosen_vehicle == 'car_1' and role == 'car_1') or (chosen_vehicle == 'car_2' and role == 'car_2') %}
+                {% set confirmation_map.data = dict(confirmation_map.data, **{button_key: "green"}) %}
+              {% else %}
+                {% set confirmation_map.data = dict(confirmation_map.data, **{button_key: "off"}) %}
+              {% endif %}
+            {% endfor %}
+            {{ confirmation_map.data }}
+      - alias: "Wait: Confirmation pause for 3 seconds"
+        delay:
+          seconds: 3
+
+  - alias: "LED: Provide visual confirmation on dismissal"
+    if:
+      - alias: "Verify: Dismissal feedback is enabled and dashboard was dismissed manually"
+        condition: template
+        value_template: "{{ (config_dismiss_visual_feedback | bool(false)) and (is_manual_dismiss | bool(false)) }}"
+    then:
+      - alias: "Overlay: Flash dismissal feedback on active buttons"
+        action: logic_group_matrix.set_led
+        continue_on_error: true
+        data:
+          device_id: "{{ target_device_id }}"
+          mode: override
+          brightness: "{{ config_overlay_brightness }}"
+          color_preset: "red"
+          buttons: "{{ active_overlay_buttons }}"
+      - alias: "Wait: Dismiss confirmation pause for 1 second"
+        delay:
+          milliseconds: 1000
+
+  - alias: "Helper: Set active vehicle in climate status helper"
+    if:
+      - alias: "Verify: Vehicle selected and climate status helper configured"
+        condition: template
+        value_template: "{{ chosen_vehicle in ['car_1', 'car_2', 'both_cars'] and (config_climate_status_helper | default('', true)) != '' }}"
+    then:
+      - alias: "Helper: Update climate status helper value"
+        action: input_text.set_value
+        target:
+          entity_id: "{{ config_climate_status_helper }}"
+        data:
+          value: "{{ chosen_vehicle }}"
+
+  #--- Phase 8: Cancel Other Vehicle if Configured ---#
+  - alias: "Logic: Handle other vehicle stop actions if replaced"
+    if:
+      - alias: "Verify: Single vehicle selected and turn off other vehicle is enabled"
+        condition: template
+        value_template: "{{ config_turn_off_other_vehicle and chosen_vehicle in ['car_1', 'car_2'] }}"
+    then:
+      - alias: "Choose: Stop other vehicle"
+        choose:
+          - alias: "Stop Vehicle 2 if Vehicle 1 was selected"
+            conditions:
+              - alias: "Verify: Vehicle 1 selected"
+                condition: template
+                value_template: "{{ chosen_vehicle == 'car_1' }}"
+            sequence: !input input_car_2_stop_action
+          - alias: "Stop Vehicle 1 if Vehicle 2 was selected"
+            conditions:
+              - alias: "Verify: Vehicle 2 selected"
+                condition: template
+                value_template: "{{ chosen_vehicle == 'car_2' }}"
+            sequence: !input input_car_1_stop_action
+
+  - alias: "Notification: Dismiss mobile notification if active"
+    if:
+      - alias: "Verify: Car climate was active and notification was enabled"
+        condition: template
+        value_template: "{{ is_car_climate_day and config_enable_notification }}"
+    then:
+      - alias: "Notification: Clear mobile notification on all resolved targets"
+        repeat:
+          for_each: "{{ resolved_notify_actions }}"
+          sequence:
+            - alias: "Notification: Clear push notification on target device"
+              action: "{{ repeat.item }}"
+              continue_on_error: true
+              data:
+                message: clear_notification
+                data:
+                  tag: "{{ config_notification_tag }}"
+                  ttl: 0
+                  priority: high
+
+  - alias: "Overlay: Deactivate lock and restore status LEDs"
+    action: logic_group_matrix.deactivate_overlay
+    continue_on_error: true
+    data:
+      device_id: "{{ target_device_id }}"
+      restore_status_leds: true
+      event_action: "{{ 'timeout' if not wait.completed else 'deactivate' }}"
+      fire_event: true
+
+  #--- Phase 9: Scheduled or Immediate Climate Start Execution ---#
+  - alias: "Logic: Execute vehicle climate activation if chosen"
+    if:
+      - alias: "Verify: Vehicle selection was confirmed"
+        condition: template
+        value_template: "{{ chosen_vehicle in ['car_1', 'car_2', 'both_cars'] }}"
+    then:
+      - alias: "Variables: Calculate delay until scheduled climate start time"
+        variables:
+          scheduled_time_string: "{{ config_climate_start_time }}"
+          scheduled_time_parts: "{{ scheduled_time_string.split(':') }}"
+          scheduled_datetime: "{{ today_at(scheduled_time_parts[0] ~ ':' ~ scheduled_time_parts[1]) }}"
+          wait_seconds_calculated: "{{ (as_timestamp(scheduled_datetime) - as_timestamp(now())) | int }}"
+          effective_delay_seconds: >-
+            {% if is_immediate_press %}
+              0
+            {% else %}
+              {{ [wait_seconds_calculated, 0] | max }}
+            {% endif %}
+
+      - alias: "Wait: Delay until scheduled climate start time or cancellation"
+        if:
+          - alias: "Verify: Scheduled start time is in future and immediate start not requested"
+            condition: template
+            value_template: "{{ effective_delay_seconds > 0 }}"
+        then:
+          - alias: "Wait: Pause until climate start time or cancellation"
+            wait_for_trigger:
+              - alias: "Time: Departure climate start time reached"
+                trigger: time
+                at: !input input_climate_start_time
+                id: trigger_climate_departure_time
+              - alias: "Event: Climate cancelled for vehicle(s)"
+                trigger: event
+                event_type: logic_group_matrix_overlay
+                event_data:
+                  action: cancel_climate
+                  overlay_type: !input input_overlay_type
+                id: trigger_climate_cancelled
+              - alias: "State: Vehicle 1 departed home before start"
+                trigger: template
+                value_template: >-
+                  {% set tracker_entity = config_car_1_tracker_entity | default('', true) %}
+                  {{ tracker_entity != '' and chosen_vehicle in ['car_1', 'both_cars'] and states(tracker_entity) not in ['home', 'unknown', 'unavailable'] }}
+                id: trigger_car_1_departed_phase9
+              - alias: "State: Vehicle 2 departed home before start"
+                trigger: template
+                value_template: >-
+                  {% set tracker_entity = config_car_2_tracker_entity | default('', true) %}
+                  {{ tracker_entity != '' and chosen_vehicle in ['car_2', 'both_cars'] and states(tracker_entity) not in ['home', 'unknown', 'unavailable'] }}
+                id: trigger_car_2_departed_phase9
+            timeout:
+              seconds: "{{ effective_delay_seconds + 60 }}"
+            continue_on_timeout: true
+
+      - alias: "Variables: Evaluate if climate schedule was cancelled"
+        variables:
+          is_schedule_cancelled: >-
+            {% if effective_delay_seconds > 0 and wait is defined and wait.completed and wait.trigger is defined %}
+              {% if wait.trigger.id == 'trigger_climate_cancelled' %}
+                {% set target_cancelled = wait.trigger.event.data.cancelled_vehicle | default('', true) %}
+                {{ target_cancelled in [chosen_vehicle, 'all', ''] }}
+              {% elif wait.trigger.id in ['trigger_car_1_departed_phase9', 'trigger_car_2_departed_phase9'] %}
+                {{ true }}
+              {% else %}
+                {{ false }}
+              {% endif %}
+            {% else %}
+              {{ false }}
+            {% endif %}
+
+      - alias: "Logic: Conclude or execute vehicle climate start"
+        if:
+          - alias: "Verify: Schedule was cancelled"
+            condition: template
+            value_template: "{{ is_schedule_cancelled | bool(false) }}"
+        then:
+          - alias: "Log: Log climate cancellation"
+            action: system_log.write
+            enabled: !input input_debug_enable
+            data:
+              level: debug
+              logger: "{{ debug_logger }}"
+              message: "[Climate Cancel] Scheduled start for {{ chosen_vehicle }} was cancelled before departure time"
+          - alias: "Helper: Clear climate status helper on cancellation"
+            if:
+              - alias: "Verify: Climate status helper is configured and matches this vehicle"
+                condition: template
+                value_template: "{{ (config_climate_status_helper | default('', true)) != '' and states(config_climate_status_helper) == chosen_vehicle }}"
+            then:
+              - alias: "Helper: Reset climate status helper value"
+                action: input_text.set_value
+                target:
+                  entity_id: "{{ config_climate_status_helper }}"
+                data:
+                  value: ""
+          - alias: "Event: Signal status LEDs on cancellation"
+            event: logic_group_matrix_overlay
+            event_data:
+              action: deactivate
+              overlay_type: "{{ config_overlay_type }}"
+              device_id: "{{ target_device_id }}"
+          - alias: "Stop: Stop automation after cancellation"
+            stop: "Vehicle climate schedule was cancelled"
+        else:
+          - alias: "Choose: Start climate on chosen vehicle(s)"
+            choose:
+              - alias: "Start both vehicles"
+                conditions:
+                  - alias: "Verify: Both vehicles selected"
+                    condition: template
+                    value_template: "{{ chosen_vehicle == 'both_cars' }}"
+                sequence:
+                  - alias: "Sequence: Start vehicle 1 if home"
+                    if:
+                      - alias: "Verify: Vehicle 1 is enabled and home"
+                        condition: template
+                        value_template: "{{ config_car_1_enable and is_car_1_home }}"
+                    then: !input input_car_1_action
+                  - alias: "Sequence: Start vehicle 2 if home"
+                    if:
+                      - alias: "Verify: Vehicle 2 is enabled and home"
+                        condition: template
+                        value_template: "{{ config_car_2_enable and is_car_2_home }}"
+                    then: !input input_car_2_action
+
+              - alias: "Start vehicle 1"
+                conditions:
+                  - alias: "Verify: Vehicle 1 was selected"
+                    condition: template
+                    value_template: "{{ chosen_vehicle == 'car_1' }}"
+                sequence: !input input_car_1_action
+
+              - alias: "Start vehicle 2"
+                conditions:
+                  - alias: "Verify: Vehicle 2 was selected"
+                    condition: template
+                    value_template: "{{ chosen_vehicle == 'car_2' }}"
+                sequence: !input input_car_2_action
+            default: []
+
+  #--- Phase 10: Departure Monitoring & Helper Cleanup ---#
+  - alias: "Logic: Monitor departure and clean up climate status helper"
+    if:
+      - alias: "Verify: Climate was started and climate status helper is configured"
+        condition: template
+        value_template: "{{ chosen_vehicle in ['car_1', 'car_2', 'both_cars'] and (config_climate_status_helper | default('', true)) != '' }}"
+    then:
+      - alias: "Wait: Pause until climate completion, cancellation, departure, or cutoff"
+        wait_for_trigger:
+          - alias: "Time: Morning safety cutoff reached"
+            trigger: time
+            at: "09:30:00"
+            id: trigger_morning_cutoff
+          - alias: "Event: Climate reset event received"
+            trigger: event
+            event_type: logic_group_matrix_overlay
+            event_data:
+              action: reset_climate
+            id: trigger_reset_event
+          - alias: "Event: Climate cancel event received"
+            trigger: event
+            event_type: logic_group_matrix_overlay
+            event_data:
+              action: cancel_climate
+              overlay_type: !input input_overlay_type
+            id: trigger_cancel_climate
+          - alias: "State: Vehicle 1 climate turned off"
+            trigger: template
+            value_template: >-
+              {% set entity = config_car_1_climate_entity | default('', true) %}
+              {% if entity != '' and chosen_vehicle in ['car_1', 'both_cars'] %}
+                {% set domain = entity.split('.')[0] %}
+                {% set state = states(entity) %}
+                {% if domain == 'climate' %}
+                  {{ state == 'off' and state_attr(entity, 'preset_mode') | default('off', true) | lower not in ['on', 'keep', 'dog', 'camp'] }}
+                {% elif domain in ['binary_sensor', 'switch'] %}
+                  {{ state == 'off' }}
+                {% else %}
+                  {{ state in ['off', 'idle', 'standby', '0'] }}
+                {% endif %}
+              {% else %}
+                {{ false }}
+              {% endif %}
+            id: trigger_car_1_climate_stopped
+          - alias: "State: Vehicle 2 climate turned off"
+            trigger: template
+            value_template: >-
+              {% set entity = config_car_2_climate_entity | default('', true) %}
+              {% if entity != '' and chosen_vehicle in ['car_2', 'both_cars'] %}
+                {% set domain = entity.split('.')[0] %}
+                {% set state = states(entity) %}
+                {% if domain == 'climate' %}
+                  {{ state == 'off' and state_attr(entity, 'preset_mode') | default('off', true) | lower not in ['on', 'keep', 'dog', 'camp'] }}
+                {% elif domain in ['binary_sensor', 'switch'] %}
+                  {{ state == 'off' }}
+                {% else %}
+                  {{ state in ['off', 'idle', 'standby', '0'] }}
+                {% endif %}
+              {% else %}
+                {{ false }}
+              {% endif %}
+            id: trigger_car_2_climate_stopped
+          - alias: "State: Vehicle 1 departed home"
+            trigger: template
+            value_template: >-
+              {% set tracker_entity = config_car_1_tracker_entity | default('', true) %}
+              {{ tracker_entity != '' and chosen_vehicle in ['car_1', 'both_cars'] and states(tracker_entity) not in ['home', 'unknown', 'unavailable'] }}
+            id: trigger_car_1_departed
+          - alias: "State: Vehicle 2 departed home"
+            trigger: template
+            value_template: >-
+              {% set tracker_entity = config_car_2_tracker_entity | default('', true) %}
+              {{ tracker_entity != '' and chosen_vehicle in ['car_2', 'both_cars'] and states(tracker_entity) not in ['home', 'unknown', 'unavailable'] }}
+            id: trigger_car_2_departed
+        timeout:
+          hours: 2
+        continue_on_timeout: true
+
+      - alias: "Logic: Stop vehicle 1 if cancelled via event"
+        if:
+          - alias: "Verify: Cancelled via event for vehicle 1"
+            condition: template
+            value_template: >-
+              {{ wait is defined and wait.completed and wait.trigger is defined and wait.trigger.id == 'trigger_cancel_climate' and (wait.trigger.event.data.cancelled_vehicle | default('', true)) in ['car_1', 'all', ''] }}
+        then: !input input_car_1_stop_action
+
+      - alias: "Logic: Stop vehicle 2 if cancelled via event"
+        if:
+          - alias: "Verify: Cancelled via event for vehicle 2"
+            condition: template
+            value_template: >-
+              {{ wait is defined and wait.completed and wait.trigger is defined and wait.trigger.id == 'trigger_cancel_climate' and (wait.trigger.event.data.cancelled_vehicle | default('', true)) in ['car_2', 'all', ''] }}
+        then: !input input_car_2_stop_action
+
+      - alias: "Helper: Update or clear climate status helper"
+        if:
+          - alias: "Verify: Helper is still configured"
+            condition: template
+            value_template: "{{ (config_climate_status_helper | default('', true)) != '' }}"
+        then:
+          - alias: "Variables: Determine remaining vehicle status"
+            variables:
+              resolved_helper_value: >-
+                {% if chosen_vehicle == 'both_cars' and wait is defined and wait.completed and wait.trigger is defined %}
+                  {% if wait.trigger.id in ['trigger_car_1_climate_stopped', 'trigger_car_1_departed'] or (wait.trigger.id == 'trigger_cancel_climate' and wait.trigger.event.data.cancelled_vehicle == 'car_1') %}
+                    car_2
+                  {% elif wait.trigger.id in ['trigger_car_2_climate_stopped', 'trigger_car_2_departed'] or (wait.trigger.id == 'trigger_cancel_climate' and wait.trigger.event.data.cancelled_vehicle == 'car_2') %}
+                    car_1
+                  {% else %}
+                    ""
+                  {% endif %}
+                {% else %}
+                  ""
+                {% endif %}
+          - alias: "Helper: Set helper to remaining vehicle or empty"
+            action: input_text.set_value
+            target:
+              entity_id: "{{ config_climate_status_helper }}"
+            data:
+              value: "{{ resolved_helper_value }}"
+
+      - alias: "Event: Dispatch overlay completion to update status LEDs"
+        event: logic_group_matrix_overlay
+        event_data:
+          action: deactivate
+          overlay_type: "{{ config_overlay_type }}"
+          device_id: "{{ target_device_id }}"

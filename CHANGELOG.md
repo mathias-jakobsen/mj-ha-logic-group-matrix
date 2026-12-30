@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2.1.0] - 2026-12-30
+
+### Added
+- **Modular weather and vehicle climate dashboard overlay (`matrix_overlay_dashboard.yaml`):** Added a seventh ready-to-import companion blueprint for Logic Group Matrix ZRB5120 and ZDB5100 wall controllers featuring flexible per-button daytime weather indicators (precipitation, temperature, wind, sky condition), dual-vehicle climate preconditioning with scheduled departure delay, double-press both-vehicle selection, hold-to-start-immediately bypass, and standalone native Android and iOS actionable push notifications.
+
+### Fixed
+- **Home Assistant 2026.12+ device registry compatibility (`via_device_id`):** Replaced the deprecated `via_device` tuple in fallback `MatrixDeviceEntity` `DeviceInfo` with `via_device_id` pointing to the registered Matrix hub device ID.
+
 ## [v2.0.2] - 2026-12-29
 
 ### Improved

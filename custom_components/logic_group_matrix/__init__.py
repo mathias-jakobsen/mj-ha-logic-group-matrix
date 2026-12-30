@@ -22,6 +22,8 @@ from .const import (
     DEFAULT_OVERLAY_PACING_MS,
     DEFAULT_STATUS_PACING_MS,
     DOMAIN,
+    MANUFACTURER_NAME,
+    NAME,
     PLATFORMS,
     ZWAVE_JS_DOMAIN,
 )
@@ -104,6 +106,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatrixConfigEntry) -> bo
     entry.runtime_data = manager
 
     await _async_cleanup_legacy_shadow_devices(hass, entry)
+    device_registry = dr.async_get(hass)
+    hub_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=NAME,
+        manufacturer=MANUFACTURER_NAME,
+        model="Matrix Controller Hub",
+        entry_type=dr.DeviceEntryType.SERVICE,
+    )
+    manager.hub_device_id = hub_device.id
     await manager.async_start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))

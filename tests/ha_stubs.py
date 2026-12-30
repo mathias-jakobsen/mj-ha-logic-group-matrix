@@ -130,6 +130,34 @@ class FakeDeviceRegistry:
         self.removed_device_ids.append(device_id)
         self.devices.pop(device_id, None)
 
+    def async_get_or_create(
+        self,
+        *,
+        config_entry_id: str,
+        identifiers: set[tuple[str, str]] | None = None,
+        name: str | None = None,
+        manufacturer: str | None = None,
+        model: str | None = None,
+        entry_type: Any = None,
+        via_device_id: str | None = None,
+        **_kwargs: Any,
+    ) -> FakeDeviceEntry:
+        ident_set = set(identifiers or ())
+        for existing in self.devices:
+            if existing.identifiers & ident_set:
+                return existing
+        new_id = f"hub_device_{len(self.devices) + 1}"
+        entry = FakeDeviceEntry(
+            id=new_id,
+            manufacturer=manufacturer,
+            model=model,
+            name=name,
+            identifiers=ident_set,
+            config_entries={config_entry_id},
+        )
+        self.devices[new_id] = entry
+        return entry
+
 
 class FakeEntityRegistry:
     def __init__(self) -> None:

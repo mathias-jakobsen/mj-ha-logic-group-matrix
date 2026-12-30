@@ -103,6 +103,7 @@ class MatrixManager:
         self._hass = hass
         self._transport = ZwaveLedTransport(hass, config=transport_config)
         self._failsafe_timeout_seconds = failsafe_timeout_seconds
+        self.hub_device_id: str | None = None
 
         self._devices: dict[str, DiscoveredMatrixDevice] = {}
         self._device_node_available: dict[str, bool] = {}

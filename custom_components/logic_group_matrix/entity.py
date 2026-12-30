@@ -60,11 +60,13 @@ class MatrixDeviceEntity(MatrixBaseEntity):
                 identifiers=set(device.zwave_identifiers),
             )
         else:
-            self._attr_device_info = DeviceInfo(
+            info = DeviceInfo(
                 identifiers={(DOMAIN, f"device_{device.device_id}")},
-                via_device=(DOMAIN, entry_id),
                 name=device.name,
                 manufacturer=MANUFACTURER_NAME,
                 model=device.profile.display_name,
                 suggested_area=device.area_name,
             )
+            if manager.hub_device_id:
+                info["via_device_id"] = manager.hub_device_id
+            self._attr_device_info = info
