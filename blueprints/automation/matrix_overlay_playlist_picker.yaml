@@ -1,10 +1,10 @@
 #-----------------------------------------------------------#
-#      Blueprint - Logic Group Matrix overlay - Playlist picker
+#      Blueprint - Logic Group Matrix - Overlay - Playlist picker
 #      Author: matjak
 #-----------------------------------------------------------#
 
 blueprint:
-  name: "Logic Group Matrix overlay - Playlist picker"
+  name: "Logic Group Matrix - Overlay - Playlist picker"
   author: matjak
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_playlist_picker.yaml
   description: |

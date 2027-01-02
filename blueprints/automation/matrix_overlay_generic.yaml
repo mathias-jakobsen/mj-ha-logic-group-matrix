@@ -1,10 +1,10 @@
 #-----------------------------------------------------------#
-#      Blueprint - Logic Group Matrix overlay - Generic
+#      Blueprint - Logic Group Matrix - Overlay - Generic
 #      Author: matjak
 #-----------------------------------------------------------#
 
 blueprint:
-  name: "Logic Group Matrix overlay - Generic"
+  name: "Logic Group Matrix - Overlay - Generic"
   author: matjak
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_generic.yaml
   description: |

@@ -1,10 +1,10 @@
 #-----------------------------------------------------------#
-#      Blueprint - Logic Group Matrix overlay - Energy prices
+#      Blueprint - Logic Group Matrix - Overlay - Energy prices
 #      Author: matjak
 #-----------------------------------------------------------#
 
 blueprint:
-  name: "Logic Group Matrix overlay - Energy prices"
+  name: "Logic Group Matrix - Overlay - Energy prices"
   author: matjak
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_energy_prices.yaml
   description: |

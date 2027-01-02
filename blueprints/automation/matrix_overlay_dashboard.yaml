@@ -1,10 +1,10 @@
 #-----------------------------------------------------------#
-#      Blueprint - Logic Group Matrix overlay - Modular dashboard
+#      Blueprint - Logic Group Matrix - Overlay - Modular dashboard
 #      Author: matjak
 #-----------------------------------------------------------#
 
 blueprint:
-  name: "Logic Group Matrix overlay - Modular dashboard"
+  name: "Logic Group Matrix - Overlay - Modular dashboard"
   author: matjak
   source_url: https://github.com/mathias-jakobsen/mj-ha-logic-group-matrix/blob/main/blueprints/automation/matrix_overlay_dashboard.yaml
   description: |
